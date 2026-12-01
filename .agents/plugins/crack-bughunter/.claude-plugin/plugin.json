@@ -1,0 +1,13 @@
+{
+  "name": "crack-bughunter",
+  "version": "0.1.0",
+  "description": "6-phase authorized bug bounty & AppSec assessment skill bundle integrated with CRACK Security Lab and AppGuard.",
+  "author": {
+    "name": "kaushalboii",
+    "url": "https://github.com/kaushalboii/crack"
+  },
+  "repository": "https://github.com/kaushalboii/crack.git",
+  "license": "MIT",
+  "skills": "./skills/",
+  "commands": "./commands/"
+}

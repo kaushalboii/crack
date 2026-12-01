@@ -1,0 +1,20 @@
+{
+  "name": "crack-bughunter",
+  "displayName": "CRACK BugHunter",
+  "version": "0.1.0",
+  "description": "6-phase authorized bug bounty & AppSec assessment bundle with 24 disclosed-pattern playbooks, 7-Question Validation Gate, and CRACK/AppGuard integration.",
+  "author": {
+    "name": "kaushalboii",
+    "url": "https://github.com/kaushalboii/crack"
+  },
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/kaushalboii/crack.git"
+  },
+  "logo": "assets/logo.svg",
+  "suggestedPrompts": [
+    "Run a 6-phase CRACK BugHunter audit on this repository with 7-question validation gating",
+    "Map the attack surface, auth boundaries, and IDOR/SSRF sinks across backend endpoints",
+    "Triage these candidate findings through the 7-Question Validation Gate and draft a report"
+  ]
+}
