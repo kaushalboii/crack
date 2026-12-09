@@ -185,8 +185,17 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
+      - name: Fix Git protocol
+        run: git config --global protocol.version=2
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          set-safe-directory: true
+      - name: Ensure full history
+        run: |
+          git config --global protocol.version=2
+          git fetch --unshallow --tags || true
 
       - name: Build Docker images
         run: |
@@ -455,8 +464,17 @@ jobs:
     timeout-minutes: 15
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
+      - name: Fix Git protocol
+        run: git config --global protocol.version=2
       - name: Checkout repository
         uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          set-safe-directory: true
+      - name: Ensure full history
+        run: |
+          git config --global protocol.version=2
+          git fetch --unshallow --tags || true
 
       - name: Validate action.yml
         run: |
