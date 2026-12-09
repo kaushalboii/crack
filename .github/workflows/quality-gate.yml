@@ -43,13 +43,13 @@ jobs:
       run:
         working-directory: backend
     steps:
+      - name: Fix Git protocol
+        run: git config --global protocol.version=2
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           set-safe-directory: true
-      - name: Fix Git protocol
-        run: git config --global protocol.version=2
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -120,13 +120,13 @@ jobs:
       run:
         working-directory: frontend
     steps:
+      - name: Fix Git protocol
+        run: git config --global protocol.version=2
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           set-safe-directory: true
-      - name: Fix Git protocol
-        run: git config --global protocol.version=2
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -221,8 +221,8 @@ jobs:
           fi
 
       - name: Upload Trivy SARIF
-        uses: github/codeql-action/upload-sarif@v3
-        if: always()
+        uses: github/codeql-action/upload-sarif@v4
+        if: always() && hashFiles('trivy-results.sarif') != ''
         with:
           sarif_file: trivy-results.sarif
           category: container
@@ -233,13 +233,13 @@ jobs:
     timeout-minutes: 45
     needs: [backend-quality, frontend-quality]
     steps:
+      - name: Fix Git protocol
+        run: git config --global protocol.version=2
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           set-safe-directory: true
-      - name: Fix Git protocol
-        run: git config --global protocol.version=2
 
       - name: Set up Python
         uses: actions/setup-python@v5
