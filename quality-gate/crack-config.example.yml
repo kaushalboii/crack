@@ -1,0 +1,98 @@
+# CRACK Quality Gate Configuration
+# Copy to .crack-config.yml in your project root
+# Validate with: python -m jsonschema -i .crack-config.yml quality-gate/schemas/crack-config.schema.json
+
+version: "1.0"
+
+project:
+  name: "my-awesome-project"
+  type: "mixed"  # python, node, mixed, container, generic
+  paths:
+    backend: "backend"
+    frontend: "frontend"
+    dockerfiles:
+      - "Dockerfile"
+      - "Dockerfile.*"
+      - "docker/**/Dockerfile*"
+
+scanners:
+  sast:
+    enabled: true
+    tools: ["semgrep", "bandit", "eslint"]
+    semgrep_configs:
+      - "auto"
+      - "p/secrets"
+      - "p/ci"
+      - "p/owasp-top-ten"
+      - "p/security-audit"
+    exclude_paths:
+      - "**/node_modules/**"
+      - "**/.git/**"
+      - "**/dist/**"
+      - "**/build/**"
+      - "**/*.min.js"
+      - "**/migrations/**"
+      - "**/vendor/**"
+
+  sca:
+    enabled: true
+    tools: ["safety", "npm-audit", "snyk"]
+    fail_on: "high"
+    ignore_ids:
+      - "GHSA-xxxx-xxxx-xxxx"  # Known false positive
+
+  secrets:
+    enabled: true
+    tools: ["trufflehog", "detect-secrets"]
+    baseline_path: ".secrets.baseline"
+    exclude_patterns:
+      - "*.lock"
+      - "*.svg"
+      - "*.png"
+      - "test/fixtures/**"
+
+  container:
+    enabled: true
+    tools: ["trivy", "hadolint", "dockle"]
+    scan_images:
+      - "myorg/myapp:latest"
+      - "myorg/myapp:${{ github.sha }}"
+    severity: "HIGH"
+
+  crack_assessment:
+    enabled: true
+    assess_types: ["code", "web", "api", "openapi"]
+    scope_config: ".crack-scope.json"
+
+thresholds:
+  severity: "high"
+  max_findings: 50
+  max_by_severity:
+    critical: 0
+    high: 3
+    medium: 15
+    low: 50
+  coverage_minimum: 80
+
+reporting:
+  formats: ["json", "md", "sarif", "html"]
+  upload_sarif: true
+  comment_pr: true
+  artifact_retention_days: 30
+  notify_on_failure:
+    slack_webhook: "${{ secrets.SLACK_WEBHOOK_URL }}"
+    # discord_webhook: "${{ secrets.DISCORD_WEBHOOK_URL }}"
+    # email: "security@myorg.com"
+
+cicd:
+  trigger_on:
+    - "push"
+    - "pull_request"
+    - "schedule"
+    - "workflow_dispatch"
+  schedule_cron: "0 2 * * 1"  # Weekly Monday 2 AM
+  required_checks:
+    - "Backend Quality & Security"
+    - "Frontend Quality & Security"
+    - "Container Security"
+  branch_protection: true

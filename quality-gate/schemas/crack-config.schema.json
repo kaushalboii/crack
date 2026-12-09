@@ -1,0 +1,121 @@
+{
+  "$schema": "http://json-schema.org/draft-07/schema#",
+  "title": "CRACK Quality Gate Configuration",
+  "description": "Configuration for CRACK reusable quality gate action",
+  "type": "object",
+  "properties": {
+    "version": {
+      "type": "string",
+      "const": "1.0",
+      "description": "Config schema version"
+    },
+    "project": {
+      "type": "object",
+      "properties": {
+        "name": { "type": "string" },
+        "type": { "type": "string", "enum": ["python", "node", "mixed", "container", "generic"] },
+        "paths": {
+          "type": "object",
+          "properties": {
+            "backend": { "type": "string", "default": "backend" },
+            "frontend": { "type": "string", "default": "frontend" },
+            "dockerfiles": { "type": "array", "items": { "type": "string" }, "default": ["Dockerfile*"] }
+          }
+        }
+      }
+    },
+    "scanners": {
+      "type": "object",
+      "properties": {
+        "sast": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "tools": { "type": "array", "items": { "type": "string", "enum": ["semgrep", "bandit", "eslint", "sonarqube", "codeql"] }, "default": ["semgrep", "bandit"] },
+            "semgrep_configs": { "type": "array", "items": { "type": "string" }, "default": ["auto", "p/secrets", "p/ci"] },
+            "exclude_paths": { "type": "array", "items": { "type": "string" }, "default": ["**/node_modules/**", "**/.git/**", "**/dist/**", "**/build/**", "**/*.min.js"] }
+          }
+        },
+        "sca": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "tools": { "type": "array", "items": { "type": "string", "enum": ["safety", "npm-audit", "snyk", "dependabot", "osv"] }, "default": ["safety", "npm-audit"] },
+            "fail_on": { "type": "string", "enum": ["critical", "high", "medium", "low"], "default": "high" },
+            "ignore_ids": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "secrets": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "tools": { "type": "array", "items": { "type": "string", "enum": ["trufflehog", "detect-secrets", "gitleaks", "git-secrets"] }, "default": ["trufflehog", "detect-secrets"] },
+            "baseline_path": { "type": "string", "description": "Path to detect-secrets baseline file" },
+            "exclude_patterns": { "type": "array", "items": { "type": "string" } }
+          }
+        },
+        "container": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": true },
+            "tools": { "type": "array", "items": { "type": "string", "enum": ["trivy", "hadolint", "dockle", "syft", "grype"] }, "default": ["trivy", "hadolint"] },
+            "scan_images": { "type": "array", "items": { "type": "string" } },
+            "severity": { "type": "string", "enum": ["CRITICAL", "HIGH", "MEDIUM", "LOW"], "default": "HIGH" }
+          }
+        },
+        "crack_assessment": {
+          "type": "object",
+          "properties": {
+            "enabled": { "type": "boolean", "default": false },
+            "assess_types": { "type": "array", "items": { "type": "string", "enum": ["web", "api", "code", "openapi", "tls"] }, "default": ["code"] },
+            "scope_config": { "type": "string", "description": "Path to AssetScope config JSON" }
+          }
+        }
+      }
+    },
+    "thresholds": {
+      "type": "object",
+      "properties": {
+        "severity": { "type": "string", "enum": ["critical", "high", "medium", "low"], "default": "high" },
+        "max_findings": { "type": "integer", "minimum": 0 },
+        "max_by_severity": {
+          "type": "object",
+          "properties": {
+            "critical": { "type": "integer", "default": 0 },
+            "high": { "type": "integer", "default": 5 },
+            "medium": { "type": "integer", "default": 20 },
+            "low": { "type": "integer", "default": 100 }
+          }
+        },
+        "coverage_minimum": { "type": "number", "minimum": 0, "maximum": 100 }
+      }
+    },
+    "reporting": {
+      "type": "object",
+      "properties": {
+        "formats": { "type": "array", "items": { "type": "string", "enum": ["json", "md", "html", "sarif", "csv"] }, "default": ["json", "md", "sarif"] },
+        "upload_sarif": { "type": "boolean", "default": true },
+        "comment_pr": { "type": "boolean", "default": true },
+        "artifact_retention_days": { "type": "integer", "default": 30 },
+        "notify_on_failure": {
+          "type": "object",
+          "properties": {
+            "slack_webhook": { "type": "string", "format": "uri" },
+            "discord_webhook": { "type": "string", "format": "uri" },
+            "email": { "type": "string", "format": "email" }
+          }
+        }
+      }
+    },
+    "cicd": {
+      "type": "object",
+      "properties": {
+        "trigger_on": { "type": "array", "items": { "type": "string", "enum": ["push", "pull_request", "schedule", "workflow_dispatch", "release"] }, "default": ["push", "pull_request"] },
+        "schedule_cron": { "type": "string", "default": "0 2 * * 1" },
+        "required_checks": { "type": "array", "items": { "type": "string" } },
+        "branch_protection": { "type": "boolean", "default": true }
+      }
+    }
+  },
+  "required": ["version", "project", "scanners", "thresholds", "reporting", "cicd"]
+}

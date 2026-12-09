@@ -1,0 +1,440 @@
+name: 'CRACK Quality Gate'
+description: 'Reusable security & quality gate for any project - runs SAST, SCA, secrets, container, and CRACK self-assessment'
+author: 'CRACK Security Lab'
+branding:
+  icon: 'shield'
+  color: 'red'
+
+inputs:
+  # Required
+  project_path:
+    description: 'Path to the project to scan (relative to repo root)'
+    required: true
+    default: '.'
+
+  # Scan configuration
+  scan_mode:
+    description: 'Scan mode - full, quick, security-only, deps-only'
+    required: false
+    default: 'full'
+  severity_threshold:
+    description: 'Minimum severity to fail the gate (critical, high, medium, low)'
+    required: false
+    default: 'high'
+  fail_on_findings:
+    description: 'Fail the workflow if blocking findings are found'
+    required: false
+    default: 'true'
+
+  # Tool toggles
+  enable_sast:
+    description: 'Enable static analysis (Semgrep, Bandit)'
+    required: false
+    default: 'true'
+  enable_sca:
+    description: 'Enable software composition analysis (Safety, npm audit, Snyk)'
+    required: false
+    default: 'true'
+  enable_secrets:
+    description: 'Enable secrets detection (TruffleHog, Detect-Secrets)'
+    required: false
+    default: 'true'
+  enable_container:
+    description: 'Enable container scanning (Trivy, Hadolint, Dockle)'
+    required: false
+    default: 'true'
+  enable_crack_assessment:
+    description: 'Run CRACK self-assessment engine on the project'
+    required: false
+    default: 'false'
+
+  # Language-specific
+  python_version:
+    description: 'Python version for backend scans'
+    required: false
+    default: '3.11'
+  node_version:
+    description: 'Node.js version for frontend scans'
+    required: false
+    default: '20'
+
+  # Output
+  upload_sarif:
+    description: 'Upload SARIF results to GitHub Security tab'
+    required: false
+    default: 'true'
+  comment_pr:
+    description: 'Post summary comment on pull requests'
+    required: false
+    default: 'true'
+  artifact_retention_days:
+    description: 'Days to retain report artifacts'
+    required: false
+    default: '30'
+
+outputs:
+  report_path:
+    description: 'Path to the consolidated JSON report'
+    value: ${{ steps.consolidate.outputs.report_path }}
+  findings_count:
+    description: 'Total number of findings'
+    value: ${{ steps.consolidate.outputs.findings_count }}
+  blocking_count:
+    description: 'Number of findings at or above threshold'
+    value: ${{ steps.consolidate.outputs.blocking_count }}
+  passed:
+    description: 'Whether the gate passed (no blocking findings)'
+    value: ${{ steps.consolidate.outputs.passed }}
+  report_url:
+    description: 'URL to the uploaded artifact'
+    value: ${{ steps.upload.outputs.artifact-url }}
+
+runs:
+  using: 'composite'
+  steps:
+    # ═══════════════════════════════════════════════════════════════
+    # SETUP
+    # ═══════════════════════════════════════════════════════════════
+    - name: Checkout repository
+      uses: actions/checkout@v4
+      with:
+        fetch-depth: 0
+
+    - name: Set up Python
+      uses: actions/setup-python@v5
+      with:
+        python-version: ${{ inputs.python_version }}
+        cache: 'pip'
+
+    - name: Set up Node.js
+      uses: actions/setup-node@v4
+      with:
+        node-version: ${{ inputs.node_version }}
+        cache: 'npm'
+
+    - name: Create reports directory
+      shell: bash
+      run: mkdir -p ${{ github.workspace }}/crack-reports
+
+    # ═══════════════════════════════════════════════════════════════
+    # PYTHON SCANS
+    # ═══════════════════════════════════════════════════════════════
+    - name: Install Python security tools
+      if: inputs.enable_sast == 'true' || inputs.enable_sca == 'true' || inputs.enable_secrets == 'true'
+      shell: bash
+      run: |
+        pip install --upgrade pip uv
+        uv pip install bandit safety semgrep trufflehog detect-secrets
+
+    - name: Run Bandit (Python SAST)
+      if: inputs.enable_sast == 'true'
+      id: bandit
+      shell: bash
+      run: |
+        cd ${{ inputs.project_path }}
+        bandit -r . -f json -o ${{ github.workspace }}/crack-reports/bandit-results.json || true
+        bandit -r . -f txt
+
+    - name: Run Safety (Python SCA)
+      if: inputs.enable_sca == 'true'
+      id: safety
+      shell: bash
+      run: |
+        cd ${{ inputs.project_path }}
+        safety check --json --output ${{ github.workspace }}/crack-reports/safety-results.json || true
+        safety check
+
+    - name: Run Semgrep (Multi-language SAST)
+      if: inputs.enable_sast == 'true'
+      id: semgrep
+      shell: bash
+      run: |
+        cd ${{ inputs.project_path }}
+        semgrep scan --config=auto --config=p/secrets --config=p/ci \
+          --json=${{ github.workspace }}/crack-reports/semgrep-results.json \
+          --sarif=${{ github.workspace }}/crack-reports/semgrep-results.sarif . || true
+
+    - name: Run TruffleHog (Secrets)
+      if: inputs.enable_secrets == 'true'
+      id: trufflehog
+      shell: bash
+      run: |
+        cd ${{ inputs.project_path }}
+        trufflehog filesystem --directory=. --json --fail \
+          > ${{ github.workspace }}/crack-reports/trufflehog-results.json || true
+
+    - name: Run Detect-Secrets
+      if: inputs.enable_secrets == 'true'
+      id: detect-secrets
+      shell: bash
+      run: |
+        cd ${{ inputs.project_path }}
+        detect-secrets scan --all-files --json \
+          > ${{ github.workspace }}/crack-reports/detect-secrets-results.json || true
+
+    # ═══════════════════════════════════════════════════════════════
+    # NODE/JAVASCRIPT SCANS
+    # ═══════════════════════════════════════════════════════════════
+    - name: Run npm audit (Node SCA)
+      if: inputs.enable_sca == 'true' && hashFiles('${{ inputs.project_path }}/package.json') != ''
+      id: npm-audit
+      shell: bash
+      run: |
+        cd ${{ inputs.project_path }}
+        npm audit --json > ${{ github.workspace }}/crack-reports/npm-audit-results.json || true
+        npm audit --audit-level=moderate
+
+    - name: Run ESLint (JS/TS Lint)
+      if: inputs.enable_sast == 'true' && hashFiles('${{ inputs.project_path }}/.eslintrc*') != ''
+      id: eslint
+      shell: bash
+      run: |
+        cd ${{ inputs.project_path }}
+        npx eslint . --format=json --output-file=${{ github.workspace }}/crack-reports/eslint-results.json || true
+        npx eslint . --format=compact
+
+    - name: Run Snyk (if token provided)
+      if: inputs.enable_sca == 'true' && env.SNYK_TOKEN != ''
+      id: snyk
+      uses: snyk/actions/node@master
+      env:
+        SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+      with:
+        command: test
+        args: --json-file=${{ github.workspace }}/crack-reports/snyk-results.json --sarif-file=${{ github.workspace }}/crack-reports/snyk-results.sarif
+
+    # ═══════════════════════════════════════════════════════════════
+    # CONTAINER SCANS
+    # ═══════════════════════════════════════════════════════════════
+    - name: Run Trivy (Container/FS Scanner)
+      if: inputs.enable_container == 'true'
+      id: trivy
+      uses: aquasecurity/trivy-action@master
+      with:
+        scan-type: 'fs'
+        scan-ref: '${{ inputs.project_path }}'
+        format: 'sarif'
+        output: '${{ github.workspace }}/crack-reports/trivy-results.sarif'
+        severity: 'CRITICAL,HIGH,MEDIUM'
+        exit-code: '0'
+
+    - name: Run Hadolint (Dockerfile Lint)
+      if: inputs.enable_container == 'true' && hashFiles('${{ inputs.project_path }}/Dockerfile*') != ''
+      id: hadolint
+      shell: bash
+      run: |
+        for df in ${{ inputs.project_path }}/Dockerfile*; do
+          echo "Linting $df"
+          docker run --rm -i hadolint/hadolint < "$df" || true
+        done
+
+    # ═══════════════════════════════════════════════════════════════
+    # CRACK SELF-ASSESSMENT (Optional)
+    # ═══════════════════════════════════════════════════════════════
+    - name: Run CRACK Assessment Engine
+      if: inputs.enable_crack_assessment == 'true'
+      id: crack-assess
+      shell: bash
+      run: |
+        # This requires CRACK to be installed or available
+        # For now, we'll run a placeholder that projects can override
+        echo "CRACK assessment not bundled - install crack-security-lab to enable"
+        echo '{"findings": [], "note": "CRACK engine not installed"}' > ${{ github.workspace }}/crack-reports/crack-assessment.json
+
+    # ═══════════════════════════════════════════════════════════════
+    # CONSOLIDATE & REPORT
+    # ═══════════════════════════════════════════════════════════════
+    - name: Consolidate Reports
+      id: consolidate
+      shell: bash
+      run: |
+        python3 << 'PYEOF'
+        import json, os, glob
+        from datetime import datetime
+        from pathlib import Path
+
+        reports_dir = Path('${{ github.workspace }}/crack-reports')
+        all_findings = []
+
+        # SARIF parsers
+        def parse_sarif(path):
+            findings = []
+            try:
+                with open(path) as f:
+                    data = json.load(f)
+                for run in data.get('runs', []):
+                    tool = run.get('tool', {}).get('driver', {}).get('name', 'unknown')
+                    for result in run.get('results', []):
+                        level = result.get('level', 'warning')
+                        rule = result.get('ruleId', '')
+                        msg = result.get('message', {}).get('text', '')
+                        locations = []
+                        for loc in result.get('locations', []):
+                            phys = loc.get('physicalLocation', {})
+                            uri = phys.get('artifactLocation', {}).get('uri', '')
+                            region = phys.get('region', {})
+                            start = region.get('startLine', 0)
+                            locations.append(f"{uri}:{start}")
+                        findings.append({
+                            'source': tool,
+                            'rule': rule,
+                            'level': level,
+                            'message': msg,
+                            'locations': locations,
+                            'severity': {'error': 'high', 'warning': 'medium', 'note': 'low'}.get(level, 'info')
+                        })
+            except Exception as e:
+                print(f"Warning: Failed to parse {path}: {e}")
+            return findings
+
+        # JSON parsers
+        def parse_json_array(path, source):
+            findings = []
+            try:
+                with open(path) as f:
+                    data = json.load(f)
+                if isinstance(data, list):
+                    for item in data:
+                        findings.append({'source': source, **item})
+                elif isinstance(data, dict):
+                    if 'results' in data:  # Semgrep JSON
+                        for r in data['results']:
+                            findings.append({
+                                'source': source,
+                                'rule': r.get('check_id', ''),
+                                'severity': r.get('extra', {}).get('severity', 'info'),
+                                'message': r.get('extra', {}).get('message', ''),
+                                'file': r.get('path', ''),
+                                'line': r.get('start', {}).get('line', 0)
+                            })
+                    elif 'findings' in data:
+                        for item in data['findings']:
+                            findings.append({'source': source, **item})
+                    else:
+                        findings.append({'source': source, **data})
+            except Exception as e:
+                print(f"Warning: Failed to parse {path}: {e}")
+            return findings
+
+        # Collect all reports
+        for pattern in ['*.sarif', '*.json']:
+            for f in reports_dir.glob(pattern):
+                if f.suffix == '.sarif':
+                    all_findings.extend(parse_sarif(f))
+                else:
+                    all_findings.extend(parse_json_array(f, f.stem))
+
+        # Severity handling
+        severity_order = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3, 'info': 4}
+        threshold = '${{ inputs.severity_threshold }}'.lower()
+        threshold_level = severity_order.get(threshold, 1)
+
+        def get_severity(f):
+            sev = f.get('severity', f.get('level', 'info')).lower()
+            return severity_order.get(sev, 4)
+
+        filtered = [f for f in all_findings if get_severity(f) <= threshold_level]
+
+        # Summary
+        summary_sev = {sev: len([f for f in all_findings if get_severity(f) == lvl])
+                       for sev, lvl in severity_order.items()}
+        summary_src = {}
+        for f in all_findings:
+            src = f.get('source', 'unknown')
+            summary_src[src] = summary_src.get(src, 0) + 1
+
+        report = {
+            'generated_at': datetime.utcnow().isoformat() + 'Z',
+            'repository': '${{ github.repository }}',
+            'commit': '${{ github.sha }}',
+            'branch': '${{ github.ref_name }}',
+            'workflow_run': '${{ github.run_id }}',
+            'threshold': threshold,
+            'scan_mode': '${{ inputs.scan_mode }}',
+            'total_findings': len(all_findings),
+            'blocking_findings': len(filtered),
+            'findings': all_findings,
+            'summary_by_severity': summary_sev,
+            'summary_by_source': summary_src
+        }
+
+        # Write JSON report
+        out_path = reports_dir / 'consolidated-report.json'
+        with open(out_path, 'w') as f:
+            json.dump(report, f, indent=2)
+
+        # Write Markdown report
+        md_path = reports_dir / 'consolidated-report.md'
+        with open(md_path, 'w') as f:
+            f.write(f"# CRACK Quality Gate Report\n\n")
+            f.write(f"**Repository:** {report['repository']}\n")
+            f.write(f"**Commit:** {report['commit'][:8]}\n")
+            f.write(f"**Branch:** {report['branch']}\n")
+            f.write(f"**Generated:** {report['generated_at']}\n")
+            f.write(f"**Threshold:** {report['threshold'].upper()}\n")
+            f.write(f"**Scan Mode:** {report['scan_mode']}\n\n")
+            f.write(f"## Summary\n\n")
+            f.write(f"- **Total Findings:** {report['total_findings']}\n")
+            f.write(f"- **Blocking Findings (≥{threshold}):** {report['blocking_findings']}\n\n")
+            f.write(f"### By Severity\n\n")
+            for sev, count in report['summary_by_severity'].items():
+                if count > 0:
+                    f.write(f"- **{sev.upper()}:** {count}\n")
+            f.write(f"\n### By Source\n\n")
+            for src, count in report['summary_by_source'].items():
+                f.write(f"- **{src}:** {count}\n")
+
+            if filtered:
+                f.write(f"\n## Blocking Findings (≥{threshold.upper()})\n\n")
+                for finding in filtered:
+                    sev = finding.get('severity', finding.get('level', 'info')).upper()
+                    rule = finding.get('rule', finding.get('message', 'Unknown'))[:100]
+                    src = finding.get('source', 'unknown')
+                    loc = ', '.join(finding.get('locations', [])) or 'N/A'
+                    f.write(f"- **[{sev}]** {rule} (`{src}` @ {loc})\n")
+
+        # Set outputs
+        print(f"report_path={out_path}" >> $GITHUB_OUTPUT)
+        print(f"findings_count={len(all_findings)}" >> $GITHUB_OUTPUT)
+        print(f"blocking_count={len(filtered)}" >> $GITHUB_OUTPUT)
+        print(f"passed={'true' if len(filtered) == 0 else 'false'}" >> $GITHUB_OUTPUT)
+
+        if len(filtered) > 0 and '${{ inputs.fail_on_findings }}' == 'true':
+            exit(1)
+        PYEOF
+
+    - name: Upload SARIF to GitHub Security
+      if: inputs.upload_sarif == 'true' && hashFiles('${{ github.workspace }}/crack-reports/*.sarif') != ''
+      uses: github/codeql-action/upload-sarif@v3
+      with:
+        sarif_file: ${{ github.workspace }}/crack-reports/semgrep-results.sarif
+        category: sast
+
+    - name: Upload Reports Artifact
+      id: upload
+      uses: actions/upload-artifact@v4
+      with:
+        name: crack-quality-report
+        path: ${{ github.workspace }}/crack-reports/
+        retention-days: ${{ inputs.artifact_retention_days }}
+
+    - name: Comment on PR
+      if: inputs.comment_pr == 'true' && github.event_name == 'pull_request'
+      uses: actions/github-script@v7
+      with:
+        script: |
+          const fs = require('fs');
+          const md = fs.readFileSync('${{ github.workspace }}/crack-reports/consolidated-report.md', 'utf8');
+          await github.rest.issues.createComment({
+            owner: context.repo.owner,
+            repo: context.repo.repo,
+            issue_number: context.payload.pull_request.number,
+            body: `## 🔍 CRACK Quality Gate Results\n\n${md}\n\n---\n*Full report: [Artifacts](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})*`
+          });
+
+    - name: Fail if blocking findings
+      if: steps.consolidate.outputs.passed == 'false' && inputs.fail_on_findings == 'true'
+      shell: bash
+      run: |
+        echo "::error::CRACK Quality Gate failed: ${{ steps.consolidate.outputs.blocking_count }} blocking finding(s) at or above ${{ inputs.severity_threshold }}"
+        exit 1

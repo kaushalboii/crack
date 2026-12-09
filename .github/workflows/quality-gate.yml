@@ -1,0 +1,510 @@
+name: CRACK Quality Gate
+
+on:
+  push:
+    branches: [main, develop]
+  pull_request:
+    branches: [main, develop]
+  schedule:
+    - cron: '0 2 * * 1'  # Weekly Monday 2 AM
+  workflow_dispatch:
+    inputs:
+      severity_threshold:
+        description: 'Minimum severity to fail (critical, high, medium, low)'
+        required: true
+        default: 'high'
+        type: choice
+        options: [critical, high, medium, low]
+      scan_mode:
+        description: 'Scan mode'
+        required: true
+        default: 'full'
+        type: choice
+        options: [full, quick, security-only, deps-only]
+
+permissions:
+  contents: read
+  security-events: write  # For SARIF upload
+  pull-requests: write    # For PR comments
+  checks: write           # For check runs
+
+env:
+  CRACK_SEVERITY_THRESHOLD: ${{ github.event.inputs.severity_threshold || 'high' }}
+  CRACK_SCAN_MODE: ${{ github.event.inputs.scan_mode || 'full' }}
+  PYTHON_VERSION: '3.11'
+  NODE_VERSION: '20'
+
+jobs:
+  # ═══════════════════════════════════════════════════════════════
+  # BACKEND: Python Security & Quality Checks
+  # ═══════════════════════════════════════════════════════════════
+  backend-quality:
+    name: Backend Quality & Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        working-directory: backend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install dependencies
+        run: |
+          pip install --upgrade pip uv
+          uv pip install -e .[dev,security,test]
+          uv pip install bandit safety semgrep trufflehog detect-secrets
+
+      - name: Run Ruff (lint + format check)
+        id: ruff
+        run: |
+          uv run ruff check --output-format=github .
+          uv run ruff format --check .
+
+      - name: Run MyPy (type checking)
+        id: mypy
+        run: |
+          uv run mypy --strict --show-error-codes --namespace-packages app src
+
+      - name: Run Bandit (security linting)
+        id: bandit
+        run: |
+          uv run bandit -r app src -f json -o bandit-results.json || true
+          uv run bandit -r app src -f txt
+
+      - name: Run Safety (dependency vulnerabilities)
+        id: safety
+        run: |
+          uv run safety check --json --output safety-results.json || true
+          uv run safety check
+
+      - name: Run Semgrep (SAST)
+        id: semgrep
+        run: |
+          uv run semgrep scan --config=auto --config=p/secrets --config=p/ci \
+            --json=semgrep-results.json --sarif=semgrep-results.sarif . || true
+
+      - name: Run TruffleHog (secrets detection)
+        id: trufflehog
+        run: |
+          trufflehog filesystem --directory=. --json --fail || true
+
+      - name: Run Detect-Secrets
+        id: detect-secrets
+        run: |
+          detect-secrets scan --all-files --json detect-secrets-results.json || true
+
+      - name: Run pytest with coverage
+        id: pytest
+        run: |
+          uv run pytest -v --cov=app --cov=src --cov-report=xml --cov-report=term-missing \
+            --junitxml=pytest-results.xml tests/
+
+      - name: Run AppGuard self-tests
+        id: appguard-tests
+        run: |
+          PYTHONPATH=../src python3 -m unittest discover -s ../tests -v
+
+      - name: Upload coverage to Codecov
+        uses: codecov/codecov-action@v4
+        with:
+          files: ./coverage.xml
+          flags: backend
+          fail_ci_if_error: false
+
+  # ═══════════════════════════════════════════════════════════════
+  # FRONTEND: TypeScript/JavaScript Security & Quality Checks
+  # ═══════════════════════════════════════════════════════════════
+  frontend-quality:
+    name: Frontend Quality & Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    defaults:
+      run:
+        working-directory: frontend
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Run ESLint
+        id: eslint
+        run: |
+          npx eslint . --format=github --output-file=eslint-results.json || true
+          npx eslint . --format=compact
+
+      - name: Run Prettier check
+        id: prettier
+        run: npx prettier --check .
+
+      - name: Run TypeScript type check
+        id: tsc
+        run: npx tsc --noEmit
+
+      - name: Run npm audit
+        id: npm-audit
+        run: |
+          npm audit --json > npm-audit-results.json || true
+          npm audit --audit-level=moderate
+
+      - name: Run Snyk (if configured)
+        id: snyk
+        if: env.SNYK_TOKEN != ''
+        uses: snyk/actions/node@master
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+        with:
+          command: test
+          args: --json-file=snyk-results.json --sarif-file=snyk-results.sarif
+
+      - name: Build production bundle
+        id: build
+        run: npm run build
+
+      - name: Run Playwright tests (if configured)
+        id: playwright
+        if: hashFiles('frontend/playwright.config.ts') != ''
+        run: |
+          npx playwright install --with-deps chromium
+          npx playwright test --reporter=github
+
+  # ═══════════════════════════════════════════════════════════════
+  # CONTAINER: Docker Security Scanning
+  # ═══════════════════════════════════════════════════════════════
+  container-security:
+    name: Container Security
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Build Docker images
+        run: |
+          docker compose build --pull
+
+      - name: Run Trivy vulnerability scanner
+        id: trivy
+        uses: aquasecurity/trivy-action@master
+        with:
+          scan-type: 'fs'
+          scan-ref: '.'
+          format: 'sarif'
+          output: 'trivy-results.sarif'
+          severity: 'CRITICAL,HIGH,MEDIUM'
+          exit-code: '0'
+
+      - name: Run Hadolint (Dockerfile linting)
+        id: hadolint
+        run: |
+          docker run --rm -i hadolint/hadolint < Dockerfile.backend || true
+          docker run --rm -i hadolint/hadolint < Dockerfile.frontend || true
+
+      - name: Run Dockle (container best practices)
+        id: dockle
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            goodwithtech/dockle:latest crack-backend:latest || true
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock \
+            goodwithtech/dockle:latest crack-frontend:latest || true
+
+      - name: Upload Trivy SARIF
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: trivy-results.sarif
+          category: container
+
+  # ═══════════════════════════════════════════════════════════════
+  # CRACK ENGINE: Self-Assessment (Dogfood)
+  # ═══════════════════════════════════════════════════════════════
+  crack-self-assessment:
+    name: CRACK Self-Assessment (Dogfood)
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    needs: [backend-quality, frontend-quality]
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+          cache: 'pip'
+          cache-dependency-path: backend/pyproject.toml
+
+      - name: Install CRACK backend
+        run: |
+          cd backend
+          pip install --upgrade pip uv
+          uv pip install -e .[dev,security,test]
+
+      - name: Start CRACK backend for self-assessment
+        run: |
+          cd backend
+          uv run uvicorn app.main:app --app-dir . --host 0.0.0.0 --port 8000 &
+          sleep 5
+          curl -f http://localhost:8000/health || exit 1
+
+      - name: Run CRACK assessment on self
+        id: crack-scan
+        run: |
+          cd backend
+          # Assess the local repository via AppGuard
+          PYTHONPATH=../src python3 -m appguard.bughunter.cli hunt .. \
+            --format json --output ../quality-gate/reports/crack-self-assessment.json
+
+          # Also run API assessment against running backend
+          PYTHONPATH=../src python3 -c "
+          import asyncio
+          from app.engines.web_assessor import WebAssessor
+          from app.models import Asset, AssetScope
+          from app.database import get_db
+
+          async def assess():
+              assessor = WebAssessor()
+              asset = Asset(name='crack-backend', type='web', url='http://localhost:8000')
+              scope = AssetScope(asset_id=asset.id, allowed_paths=['/api/**'], max_requests=100)
+              result = await assessor.assess(asset, scope)
+              print(result.model_dump_json())
+
+          asyncio.run(assess())
+          " > ../quality-gate/reports/crack-api-assessment.json
+
+      - name: Generate consolidated report
+        id: consolidate
+        run: |
+          python3 << 'EOF'
+          import json, glob, os
+          from datetime import datetime
+          from pathlib import Path
+
+          reports_dir = Path('../quality-gate/reports')
+          all_findings = []
+
+          for pattern in ['*.json', '*.sarif']:
+              for f in reports_dir.glob(pattern):
+                  try:
+                      with open(f) as fp:
+                          data = json.load(fp)
+                          if 'results' in data:  # SARIF
+                              for run in data.get('runs', []):
+                                  for result in run.get('results', []):
+                                      all_findings.append({
+                                          'source': f.name,
+                                          'rule': result.get('ruleId'),
+                                          'level': result.get('level', 'warning'),
+                                          'message': result.get('message', {}).get('text', ''),
+                                          'locations': result.get('locations', [])
+                                      })
+                          elif isinstance(data, list):  # JSON array of findings
+                              for item in data:
+                                  all_findings.append({'source': f.name, **item})
+                          elif isinstance(data, dict) and 'findings' in data:
+                              for item in data['findings']:
+                                  all_findings.append({'source': f.name, **item})
+                  except Exception as e:
+                      print(f"Warning: Could not parse {f}: {e}")
+
+          # Severity mapping
+          severity_order = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3, 'info': 4}
+          threshold = os.getenv('CRACK_SEVERITY_THRESHOLD', 'high')
+          threshold_level = severity_order.get(threshold, 1)
+
+          filtered = [f for f in all_findings
+                      if severity_order.get(f.get('severity', f.get('level', 'info')).lower(), 4) <= threshold_level]
+
+          report = {
+              'generated_at': datetime.utcnow().isoformat() + 'Z',
+              'repository': os.getenv('GITHUB_REPOSITORY'),
+              'commit': os.getenv('GITHUB_SHA'),
+              'branch': os.getenv('GITHUB_REF_NAME'),
+              'workflow_run': os.getenv('GITHUB_RUN_ID'),
+              'threshold': threshold,
+              'total_findings': len(all_findings),
+              'blocking_findings': len(filtered),
+              'findings': all_findings,
+              'summary_by_severity': {
+                  sev: len([f for f in all_findings
+                           if f.get('severity', f.get('level', 'info')).lower() == sev])
+                  for sev in severity_order
+              },
+              'summary_by_source': {}
+          }
+
+          for f in all_findings:
+              src = f.get('source', 'unknown')
+              report['summary_by_source'][src] = report['summary_by_source'].get(src, 0) + 1
+
+          out_path = reports_dir / 'consolidated-report.json'
+          with open(out_path, 'w') as fp:
+              json.dump(report, fp, indent=2)
+
+          # Also generate markdown summary
+          md_path = reports_dir / 'consolidated-report.md'
+          with open(md_path, 'w') as fp:
+              fp.write(f"# CRACK Quality Gate Report\n\n")
+              fp.write(f"**Repository:** {report['repository']}\n")
+              fp.write(f"**Commit:** {report['commit'][:8]}\n")
+              fp.write(f"**Branch:** {report['branch']}\n")
+              fp.write(f"**Generated:** {report['generated_at']}\n")
+              fp.write(f"**Threshold:** {report['threshold'].upper()}\n\n")
+              fp.write(f"## Summary\n\n")
+              fp.write(f"- **Total Findings:** {report['total_findings']}\n")
+              fp.write(f"- **Blocking Findings (≥{threshold}):** {report['blocking_findings']}\n\n")
+              fp.write(f"### By Severity\n\n")
+              for sev, count in report['summary_by_severity'].items():
+                  if count > 0:
+                      fp.write(f"- **{sev.upper()}:** {count}\n")
+              fp.write(f"\n### By Source\n\n")
+              for src, count in report['summary_by_source'].items():
+                  fp.write(f"- **{src}:** {count}\n")
+
+              if filtered:
+                  fp.write(f"\n## Blocking Findings (≥{threshold.upper()})\n\n")
+                  for f in filtered:
+                      fp.write(f"- **[{f.get('severity', f.get('level', 'info')).upper()}]** ")
+                      fp.write(f"{f.get('rule', f.get('message', 'Unknown'))} ")
+                      fp.write(f"(`{f.get('source', 'unknown')}`)\n")
+
+          print(f"Report written to {out_path}")
+          print(f"Blocking findings: {len(filtered)}")
+          if len(filtered) > 0:
+              exit(1)
+          EOF
+
+      - name: Upload consolidated report
+        uses: actions/upload-artifact@v4
+        with:
+          name: crack-quality-report
+          path: quality-gate/reports/
+          retention-days: 30
+
+      - name: Upload SARIF results to GitHub Security
+        uses: github/codeql-action/upload-sarif@v3
+        if: always()
+        with:
+          sarif_file: quality-gate/reports/semgrep-results.sarif
+          category: sast
+
+      - name: Comment on PR with summary
+        if: github.event_name == 'pull_request'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const report = JSON.parse(fs.readFileSync('quality-gate/reports/consolidated-report.json', 'utf8'));
+            const md = fs.readFileSync('quality-gate/reports/consolidated-report.md', 'utf8');
+
+            await github.rest.issues.createComment({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.payload.pull_request.number,
+              body: `## 🔍 CRACK Quality Gate Results\n\n${md}\n\n---\n*Full report: [Artifacts](${context.serverUrl}/${context.repo.owner}/${context.repo.repo}/actions/runs/${context.runId})*`
+            });
+
+      - name: Fail if blocking findings
+        if: failure()
+        run: |
+          echo "::error::Quality gate failed: blocking findings detected"
+          exit 1
+
+  # ═══════════════════════════════════════════════════════════════
+  # RELEASE: Build & Publish Reusable Action
+  # ═══════════════════════════════════════════════════════════════
+  build-reusable-action:
+    name: Build Reusable Action
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Validate action.yml
+        run: |
+          # Check action.yml syntax
+          python3 -c "
+          import yaml
+          with open('.github/actions/crack-quality-gate/action.yml') as f:
+              yaml.safe_load(f)
+          print('action.yml is valid')
+          "
+
+      - name: Run actionlint
+        uses: docker://rhysd/actionlint:latest
+        with:
+          args: -color
+
+      - name: Create release (on tag)
+        if: startsWith(github.ref, 'refs/tags/')
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            .github/actions/crack-quality-gate/action.yml
+            .github/actions/crack-quality-gate/dist/*
+          generate_release_notes: true
+
+  # ═══════════════════════════════════════════════════════════════
+  # NOTIFY: Final Status
+  # ═══════════════════════════════════════════════════════════════
+  notify:
+    name: Notify Status
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    needs: [backend-quality, frontend-quality, container-security, crack-self-assessment]
+    if: always()
+    steps:
+      - name: Determine overall status
+        id: status
+        run: |
+          FAILED=0
+          for job in backend-quality frontend-quality container-security crack-self-assessment; do
+            result="${{ needs.$job.result }}"
+            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
+              echo "Job $job failed: $result"
+              FAILED=1
+            fi
+          done
+          echo "failed=$FAILED" >> $GITHUB_OUTPUT
+
+      - name: Send notification (Slack/Discord/Email)
+        if: steps.status.outputs.failed == '1'
+        run: |
+          echo "Quality gate failed - notify team"
+          # Add your notification logic here
+          # curl -X POST -H 'Content-type: application/json' \
+          #   --data '{"text":"CRACK Quality Gate failed for ${{ github.repository }}@${{ github.sha }}"} \
+          #   ${{ secrets.SLACK_WEBHOOK_URL }}
+
+      - name: Print summary
+        run: |
+          echo "=== CRACK Quality Gate Summary ==="
+          echo "Backend: ${{ needs.backend-quality.result }}"
+          echo "Frontend: ${{ needs.frontend-quality.result }}"
+          echo "Container: ${{ needs.container-security.result }}"
+          echo "Self-Assessment: ${{ needs.crack-self-assessment.result }}"
+          echo "Overall: ${{ steps.status.outputs.failed == '1' && 'FAILED' || 'PASSED' }}"

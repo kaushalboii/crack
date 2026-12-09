@@ -1,0 +1,100 @@
+{
+  "$schema": "https://raw.githubusercontent.com/kaushalboii/crack/main/quality-gate/schemas/crack-scope.schema.json",
+  "version": "1.0",
+  "description": "CRACK Assessment Scope Configuration - defines what to assess and how",
+  "assets": [
+    {
+      "name": "backend-api",
+      "type": "api",
+      "url": "http://localhost:8000",
+      "description": "CRACK Backend API",
+      "auth": {
+        "type": "bearer",
+        "token_env": "CRACK_API_TOKEN"
+      },
+      "scope": {
+        "allowed_paths": ["/api/**", "/health", "/docs", "/openapi.json"],
+        "disallowed_paths": ["/admin/**", "/internal/**"],
+        "max_requests": 500,
+        "rate_limit_rps": 10,
+        "timeout_seconds": 30,
+        "follow_redirects": false,
+        "verify_tls": true
+      },
+      "assessments": [
+        "tls",
+        "headers",
+        "cookies",
+        "cors",
+        "openapi",
+        "config_exposure",
+        "stack_trace"
+      ]
+    },
+    {
+      "name": "frontend-app",
+      "type": "web",
+      "url": "http://localhost:5173",
+      "description": "CRACK Frontend Dashboard",
+      "scope": {
+        "allowed_paths": ["/**"],
+        "disallowed_paths": ["/admin/**"],
+        "max_requests": 200,
+        "rate_limit_rps": 5,
+        "timeout_seconds": 30,
+        "follow_redirects": true,
+        "verify_tls": false
+      },
+      "assessments": [
+        "tls",
+        "headers",
+        "cookies",
+        "cors",
+        "content_security_policy",
+        "mixed_content"
+      ]
+    },
+    {
+      "name": "local-repository",
+      "type": "code",
+      "path": ".",
+      "description": "Local repository code assessment",
+      "scope": {
+        "include_patterns": ["**/*.py", "**/*.ts", "**/*.js", "**/*.json", "**/*.yml", "**/*.yaml"],
+        "exclude_patterns": [
+          "**/node_modules/**",
+          "**/.git/**",
+          "**/dist/**",
+          "**/build/**",
+          "**/*.min.js",
+          "**/migrations/**",
+          "**/vendor/**",
+          "**/.venv/**",
+          "**/__pycache__/**"
+        ],
+        "max_files": 5000,
+        "max_file_size_mb": 10
+      },
+      "assessments": [
+        "static_analysis",
+        "secrets",
+        "dependencies",
+        "attack_surface",
+        "remediation_verification"
+      ]
+    }
+  ],
+  "global_settings": {
+    "parallel_assessments": 3,
+    "retry_attempts": 2,
+    "retry_delay_seconds": 5,
+    "evidence_collection": true,
+    "evidence_retention_days": 30
+  },
+  "reporting": {
+    "formats": ["json", "sarif", "html", "pdf"],
+    "include_evidence": true,
+    "include_remediation": true,
+    "risk_scoring": "cvss_v3"
+  }
+}

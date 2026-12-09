@@ -1,0 +1,395 @@
+#!/usr/bin/env python3
+"""
+CRACK Quality Gate - Local CLI Runner
+Run the quality gate locally without GitHub Actions.
+"""
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import subprocess
+import sys
+import tempfile
+from datetime import datetime
+from pathlib import Path
+from typing import Any
+
+
+class CrackGate:
+    def __init__(self, project_path: Path, config_path: Path | None = None):
+        self.project_path = project_path.resolve()
+        self.config = self._load_config(config_path)
+        self.reports_dir = self.project_path / "crack-reports"
+        self.reports_dir.mkdir(exist_ok=True)
+
+    def _load_config(self, config_path: Path | None) -> dict[str, Any]:
+        default = {
+            "scanners": {
+                "sast": {"enabled": True, "tools": ["semgrep", "bandit"]},
+                "sca": {"enabled": True, "tools": ["safety", "npm-audit"]},
+                "secrets": {"enabled": True, "tools": ["trufflehog", "detect-secrets"]},
+                "container": {"enabled": True, "tools": ["trivy", "hadolint"]},
+                "crack_assessment": {"enabled": False},
+            },
+            "thresholds": {"severity": "high", "max_by_severity": {"critical": 0, "high": 5, "medium": 20, "low": 100}},
+            "reporting": {"formats": ["json", "md", "sarif"]},
+        }
+        if config_path and config_path.exists():
+            import yaml
+            with open(config_path) as f:
+                user_config = yaml.safe_load(f)
+            # Deep merge
+            def merge(d1, d2):
+                for k, v in d2.items():
+                    if k in d1 and isinstance(d1[k], dict) and isinstance(v, dict):
+                        merge(d1[k], v)
+                    else:
+                        d1[k] = v
+            merge(default, user_config)
+        return default
+
+    def run(self, scan_mode: str = "full") -> int:
+        print(f"🔍 CRACK Quality Gate - Local Run")
+        print(f"   Project: {self.project_path}")
+        print(f"   Mode: {scan_mode}")
+        print(f"   Reports: {self.reports_dir}")
+        print()
+
+        all_findings = []
+
+        # SAST
+        if self.config["scanners"]["sast"]["enabled"]:
+            if "semgrep" in self.config["scanners"]["sast"]["tools"]:
+                all_findings.extend(self._run_semgrep())
+            if "bandit" in self.config["scanners"]["sast"]["tools"]:
+                all_findings.extend(self._run_bandit())
+            if "eslint" in self.config["scanners"]["sast"]["tools"]:
+                all_findings.extend(self._run_eslint())
+
+        # SCA
+        if self.config["scanners"]["sca"]["enabled"]:
+            if "safety" in self.config["scanners"]["sca"]["tools"]:
+                all_findings.extend(self._run_safety())
+            if "npm-audit" in self.config["scanners"]["sca"]["tools"]:
+                all_findings.extend(self._run_npm_audit())
+
+        # Secrets
+        if self.config["scanners"]["secrets"]["enabled"]:
+            if "trufflehog" in self.config["scanners"]["secrets"]["tools"]:
+                all_findings.extend(self._run_trufflehog())
+            if "detect-secrets" in self.config["scanners"]["secrets"]["tools"]:
+                all_findings.extend(self._run_detect_secrets())
+
+        # Container
+        if self.config["scanners"]["container"]["enabled"]:
+            if "trivy" in self.config["scanners"]["container"]["tools"]:
+                all_findings.extend(self._run_trivy())
+            if "hadolint" in self.config["scanners"]["container"]["tools"]:
+                all_findings.extend(self._run_hadolint())
+
+        # CRACK Assessment
+        if self.config["scanners"]["crack_assessment"]["enabled"]:
+            all_findings.extend(self._run_crack_assessment())
+
+        # Consolidate
+        return self._consolidate(all_findings)
+
+    def _run_cmd(self, cmd: list[str], cwd: Path | None = None, capture: bool = True) -> tuple[int, str, str]:
+        try:
+            result = subprocess.run(
+                cmd, cwd=cwd or self.project_path, capture_output=capture, text=True, timeout=300
+            )
+            return result.returncode, result.stdout, result.stderr
+        except subprocess.TimeoutExpired:
+            return -1, "", "Command timed out"
+        except FileNotFoundError:
+            return -1, "", f"Command not found: {cmd[0]}"
+
+    def _run_semgrep(self) -> list[dict]:
+        print("🔬 Running Semgrep...")
+        out_file = self.reports_dir / "semgrep-results.json"
+        sarif_file = self.reports_dir / "semgrep-results.sarif"
+        configs = self.config["scanners"]["sast"].get("semgrep_configs", ["auto", "p/secrets", "p/ci"])
+        config_args = []
+        for c in configs:
+            config_args.extend(["--config", c])
+
+        code, _, _ = self._run_cmd(
+            ["semgrep", "scan"] + config_args + ["--json", str(out_file), "--sarif", str(sarif_file), "."],
+            capture=False
+        )
+        return self._parse_sarif(sarif_file) if sarif_file.exists() else []
+
+    def _run_bandit(self) -> list[dict]:
+        print("🐍 Running Bandit...")
+        out_file = self.reports_dir / "bandit-results.json"
+        self._run_cmd(["bandit", "-r", ".", "-f", "json", "-o", str(out_file)], capture=False)
+        return self._parse_json(out_file, "bandit") if out_file.exists() else []
+
+    def _run_eslint(self) -> list[dict]:
+        print("📜 Running ESLint...")
+        frontend = self.project_path / "frontend"
+        if not (frontend / "package.json").exists():
+            return []
+        out_file = self.reports_dir / "eslint-results.json"
+        self._run_cmd(["npx", "eslint", ".", "--format=json", "--output-file", str(out_file)], cwd=frontend, capture=False)
+        return self._parse_json(out_file, "eslint") if out_file.exists() else []
+
+    def _run_safety(self) -> list[dict]:
+        print("📦 Running Safety...")
+        out_file = self.reports_dir / "safety-results.json"
+        self._run_cmd(["safety", "check", "--json", "--output", str(out_file)], capture=False)
+        return self._parse_json(out_file, "safety") if out_file.exists() else []
+
+    def _run_npm_audit(self) -> list[dict]:
+        print("📦 Running npm audit...")
+        frontend = self.project_path / "frontend"
+        if not (frontend / "package.json").exists():
+            return []
+        out_file = self.reports_dir / "npm-audit-results.json"
+        self._run_cmd(["npm", "audit", "--json"], cwd=frontend, capture=False)
+        # npm audit outputs to stdout, capture it
+        code, stdout, _ = self._run_cmd(["npm", "audit", "--json"], cwd=frontend)
+        if stdout:
+            out_file.write_text(stdout)
+        return self._parse_json(out_file, "npm-audit") if out_file.exists() else []
+
+    def _run_trufflehog(self) -> list[dict]:
+        print("🔐 Running TruffleHog...")
+        out_file = self.reports_dir / "trufflehog-results.json"
+        self._run_cmd(["trufflehog", "filesystem", "--directory", ".", "--json"], capture=False)
+        # trufflehog outputs to stdout
+        code, stdout, _ = self._run_cmd(["trufflehog", "filesystem", "--directory", ".", "--json"])
+        if stdout:
+            out_file.write_text(stdout)
+        return self._parse_json_lines(out_file, "trufflehog") if out_file.exists() else []
+
+    def _run_detect_secrets(self) -> list[dict]:
+        print("🔐 Running Detect-Secrets...")
+        out_file = self.reports_dir / "detect-secrets-results.json"
+        baseline = self.config["scanners"]["secrets"].get("baseline_path")
+        cmd = ["detect-secrets", "scan", "--all-files"]
+        if baseline:
+            cmd.extend(["--baseline", baseline])
+        self._run_cmd(cmd + ["--json"], capture=False)
+        code, stdout, _ = self._run_cmd(cmd + ["--json"])
+        if stdout:
+            out_file.write_text(stdout)
+        return self._parse_json(out_file, "detect-secrets") if out_file.exists() else []
+
+    def _run_trivy(self) -> list[dict]:
+        print("🐳 Running Trivy...")
+        out_file = self.reports_dir / "trivy-results.sarif"
+        self._run_cmd(["trivy", "fs", "--format", "sarif", "--output", str(out_file), "."], capture=False)
+        return self._parse_sarif(out_file) if out_file.exists() else []
+
+    def _run_hadolint(self) -> list[dict]:
+        print("🐳 Running Hadolint...")
+        findings = []
+        for df in self.project_path.glob("Dockerfile*"):
+            code, stdout, stderr = self._run_cmd(["docker", "run", "--rm", "-i", "hadolint/hadolint"], capture=True)
+            if stdout or stderr:
+                findings.append({
+                    "source": "hadolint",
+                    "rule": "hadolint",
+                    "severity": "medium",
+                    "message": (stdout or stderr).strip(),
+                    "file": str(df.relative_to(self.project_path)),
+                    "line": 0
+                })
+        return findings
+
+    def _run_crack_assessment(self) -> list[dict]:
+        print("🛡️ Running CRACK Assessment...")
+        # Placeholder - would integrate with CRACK engine
+        out_file = self.reports_dir / "crack-assessment.json"
+        out_file.write_text(json.dumps({"findings": [], "note": "CRACK engine not installed locally"}))
+        return []
+
+    def _parse_sarif(self, path: Path) -> list[dict]:
+        findings = []
+        try:
+            with open(path) as f:
+                data = json.load(f)
+            for run in data.get("runs", []):
+                tool = run.get("tool", {}).get("driver", {}).get("name", "unknown")
+                for result in run.get("results", []):
+                    level = result.get("level", "warning")
+                    locations = []
+                    for loc in result.get("locations", []):
+                        phys = loc.get("physicalLocation", {})
+                        uri = phys.get("artifactLocation", {}).get("uri", "")
+                        region = phys.get("region", {})
+                        start = region.get("startLine", 0)
+                        locations.append(f"{uri}:{start}")
+                    findings.append({
+                        "source": tool,
+                        "rule": result.get("ruleId", ""),
+                        "level": level,
+                        "message": result.get("message", {}).get("text", ""),
+                        "locations": locations,
+                        "severity": {"error": "high", "warning": "medium", "note": "low"}.get(level, "info")
+                    })
+        except Exception as e:
+            print(f"   ⚠️ Failed to parse {path}: {e}")
+        return findings
+
+    def _parse_json(self, path: Path, source: str) -> list[dict]:
+        findings = []
+        try:
+            with open(path) as f:
+                data = json.load(f)
+            if isinstance(data, list):
+                for item in data:
+                    findings.append({"source": source, **item})
+            elif isinstance(data, dict):
+                if "results" in data:  # Semgrep
+                    for r in data["results"]:
+                        findings.append({
+                            "source": source,
+                            "rule": r.get("check_id", ""),
+                            "severity": r.get("extra", {}).get("severity", "info"),
+                            "message": r.get("extra", {}).get("message", ""),
+                            "file": r.get("path", ""),
+                            "line": r.get("start", {}).get("line", 0)
+                        })
+                elif "vulnerabilities" in data:  # Safety
+                    for v in data["vulnerabilities"]:
+                        findings.append({
+                            "source": source,
+                            "rule": v.get("vulnerability_id", ""),
+                            "severity": v.get("severity", "medium").lower(),
+                            "message": f"{v.get('package_name', '')} {v.get('analyzed_version', '')}: {v.get('advisory', '')}",
+                            "file": "requirements.txt",
+                            "line": 0
+                        })
+                elif "advisories" in data:  # npm audit
+                    for adv_id, adv in data["advisories"].items():
+                        findings.append({
+                            "source": source,
+                            "rule": adv_id,
+                            "severity": adv.get("severity", "moderate").lower(),
+                            "message": f"{adv.get('module_name', '')}: {adv.get('title', '')}",
+                            "file": "package.json",
+                            "line": 0
+                        })
+        except Exception as e:
+            print(f"   ⚠️ Failed to parse {path}: {e}")
+        return findings
+
+    def _parse_json_lines(self, path: Path, source: str) -> list[dict]:
+        findings = []
+        try:
+            with open(path) as f:
+                for line in f:
+                    line = line.strip()
+                    if not line:
+                        continue
+                    data = json.loads(line)
+                    findings.append({"source": source, **data})
+        except Exception as e:
+            print(f"   ⚠️ Failed to parse {path}: {e}")
+        return findings
+
+    def _consolidate(self, findings: list[dict]) -> int:
+        print(f"\n📊 Consolidating {len(findings)} findings...")
+
+        severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+        threshold = self.config["thresholds"]["severity"].lower()
+        threshold_level = severity_order.get(threshold, 1)
+
+        def get_severity(f):
+            sev = f.get("severity", f.get("level", "info")).lower()
+            return severity_order.get(sev, 4)
+
+        filtered = [f for f in findings if get_severity(f) <= threshold_level]
+
+        # Summary
+        summary_sev = {sev: len([f for f in findings if get_severity(f) == lvl]) for sev, lvl in severity_order.items()}
+        summary_src = {}
+        for f in findings:
+            src = f.get("source", "unknown")
+            summary_src[src] = summary_src.get(src, 0) + 1
+
+        report = {
+            "generated_at": datetime.utcnow().isoformat() + "Z",
+            "project_path": str(self.project_path),
+            "scan_mode": "local",
+            "threshold": threshold,
+            "total_findings": len(findings),
+            "blocking_findings": len(filtered),
+            "findings": findings,
+            "summary_by_severity": summary_sev,
+            "summary_by_source": summary_src
+        }
+
+        # Write JSON
+        json_path = self.reports_dir / "consolidated-report.json"
+        with open(json_path, "w") as f:
+            json.dump(report, f, indent=2)
+
+        # Write Markdown
+        md_path = self.reports_dir / "consolidated-report.md"
+        with open(md_path, "w") as f:
+            f.write(f"# CRACK Quality Gate Report (Local)\n\n")
+            f.write(f"**Project:** {self.project_path}\n")
+            f.write(f"**Generated:** {report['generated_at']}\n")
+            f.write(f"**Threshold:** {threshold.upper()}\n\n")
+            f.write(f"## Summary\n\n")
+            f.write(f"- **Total Findings:** {report['total_findings']}\n")
+            f.write(f"- **Blocking Findings (≥{threshold}):** {report['blocking_findings']}\n\n")
+            f.write(f"### By Severity\n\n")
+            for sev, count in report["summary_by_severity"].items():
+                if count > 0:
+                    f.write(f"- **{sev.upper()}:** {count}\n")
+            f.write(f"\n### By Source\n\n")
+            for src, count in report["summary_by_source"].items():
+                f.write(f"- **{src}:** {count}\n")
+
+            if filtered:
+                f.write(f"\n## Blocking Findings (≥{threshold.upper()})\n\n")
+                for finding in filtered:
+                    sev = finding.get("severity", finding.get("level", "info")).upper()
+                    rule = finding.get("rule", finding.get("message", "Unknown"))[:120]
+                    src = finding.get("source", "unknown")
+                    loc = ", ".join(finding.get("locations", [])) or finding.get("file", "N/A")
+                    f.write(f"- **[{sev}]** {rule} (`{src}` @ {loc})\n")
+
+        print(f"\n✅ Report written to:")
+        print(f"   JSON: {json_path}")
+        print(f"   Markdown: {md_path}")
+        print(f"\n📈 Summary:")
+        print(f"   Total: {len(findings)} | Blocking: {len(filtered)}")
+        for sev, count in summary_sev.items():
+            if count > 0:
+                print(f"   {sev.upper()}: {count}")
+
+        if filtered:
+            print(f"\n❌ QUALITY GATE FAILED: {len(filtered)} blocking finding(s)")
+            return 1
+        else:
+            print(f"\n✅ QUALITY GATE PASSED")
+            return 0
+
+
+def main():
+    parser = argparse.ArgumentParser(description="CRACK Quality Gate - Local Runner")
+    parser.add_argument("project_path", nargs="?", default=".", help="Path to project root")
+    parser.add_argument("-c", "--config", help="Path to .crack-config.yml")
+    parser.add_argument("-m", "--mode", choices=["full", "quick", "security-only", "deps-only"], default="full")
+    parser.add_argument("--threshold", choices=["critical", "high", "medium", "low"], help="Override severity threshold")
+    args = parser.parse_args()
+
+    project = Path(args.project_path).resolve()
+    config = Path(args.config).resolve() if args.config else None
+
+    gate = CrackGate(project, config)
+    if args.threshold:
+        gate.config["thresholds"]["severity"] = args.threshold
+
+    sys.exit(gate.run(args.mode))
+
+
+if __name__ == "__main__":
+    main()
