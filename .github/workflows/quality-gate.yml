@@ -50,6 +50,10 @@ jobs:
         with:
           fetch-depth: 0
           set-safe-directory: true
+      - name: Ensure full history
+        run: |
+          git config --global protocol.version=2
+          git fetch --unshallow --tags || true
 
       - name: Set up Python
         uses: actions/setup-python@v5
@@ -127,6 +131,10 @@ jobs:
         with:
           fetch-depth: 0
           set-safe-directory: true
+      - name: Ensure full history
+        run: |
+          git config --global protocol.version=2
+          git fetch --unshallow --tags || true
 
       - name: Set up Node.js
         uses: actions/setup-node@v4
@@ -240,6 +248,10 @@ jobs:
         with:
           fetch-depth: 0
           set-safe-directory: true
+      - name: Ensure full history
+        run: |
+          git config --global protocol.version=2
+          git fetch --unshallow --tags || true
 
       - name: Set up Python
         uses: actions/setup-python@v5
