@@ -6,7 +6,7 @@ on:
   pull_request:
     branches: [main, develop]
   schedule:
-    - cron: '0 2 * * 1'  # Weekly Monday 2 AM
+    - cron: '0 2 * * 1'
   workflow_dispatch:
     inputs:
       severity_threshold:
@@ -24,9 +24,9 @@ on:
 
 permissions:
   contents: read
-  security-events: write  # For SARIF upload
-  pull-requests: write    # For PR comments
-  checks: write           # For check runs
+  security-events: write
+  pull-requests: write
+  checks: write
 
 env:
   CRACK_SEVERITY_THRESHOLD: ${{ github.event.inputs.severity_threshold || 'high' }}
@@ -35,9 +35,6 @@ env:
   NODE_VERSION: '20'
 
 jobs:
-  # ═══════════════════════════════════════════════════════════════
-  # BACKEND: Python Security & Quality Checks
-  # ═══════════════════════════════════════════════════════════════
   backend-quality:
     name: Backend Quality & Security
     runs-on: ubuntu-latest
@@ -65,52 +62,43 @@ jobs:
           uv pip install bandit safety semgrep trufflehog detect-secrets
 
       - name: Run Ruff (lint + format check)
-        id: ruff
         run: |
           uv run ruff check --output-format=github .
           uv run ruff format --check .
 
       - name: Run MyPy (type checking)
-        id: mypy
         run: |
           uv run mypy --strict --show-error-codes --namespace-packages app src
 
       - name: Run Bandit (security linting)
-        id: bandit
         run: |
           uv run bandit -r app src -f json -o bandit-results.json || true
           uv run bandit -r app src -f txt
 
       - name: Run Safety (dependency vulnerabilities)
-        id: safety
         run: |
           uv run safety check --json --output safety-results.json || true
           uv run safety check
 
       - name: Run Semgrep (SAST)
-        id: semgrep
         run: |
           uv run semgrep scan --config=auto --config=p/secrets --config=p/ci \
             --json=semgrep-results.json --sarif=semgrep-results.sarif . || true
 
       - name: Run TruffleHog (secrets detection)
-        id: trufflehog
         run: |
           trufflehog filesystem --directory=. --json --fail || true
 
       - name: Run Detect-Secrets
-        id: detect-secrets
         run: |
           detect-secrets scan --all-files --json detect-secrets-results.json || true
 
       - name: Run pytest with coverage
-        id: pytest
         run: |
           uv run pytest -v --cov=app --cov=src --cov-report=xml --cov-report=term-missing \
             --junitxml=pytest-results.xml tests/
 
       - name: Run AppGuard self-tests
-        id: appguard-tests
         run: |
           PYTHONPATH=../src python3 -m unittest discover -s ../tests -v
 
@@ -121,9 +109,6 @@ jobs:
           flags: backend
           fail_ci_if_error: false
 
-  # ═══════════════════════════════════════════════════════════════
-  # FRONTEND: TypeScript/JavaScript Security & Quality Checks
-  # ═══════════════════════════════════════════════════════════════
   frontend-quality:
     name: Frontend Quality & Security
     runs-on: ubuntu-latest
@@ -148,27 +133,22 @@ jobs:
         run: npm ci
 
       - name: Run ESLint
-        id: eslint
         run: |
           npx eslint . --format=github --output-file=eslint-results.json || true
           npx eslint . --format=compact
 
       - name: Run Prettier check
-        id: prettier
         run: npx prettier --check .
 
       - name: Run TypeScript type check
-        id: tsc
         run: npx tsc --noEmit
 
       - name: Run npm audit
-        id: npm-audit
         run: |
           npm audit --json > npm-audit-results.json || true
           npm audit --audit-level=moderate
 
       - name: Run Snyk (if configured)
-        id: snyk
         if: env.SNYK_TOKEN != ''
         uses: snyk/actions/node@master
         env:
@@ -178,19 +158,14 @@ jobs:
           args: --json-file=snyk-results.json --sarif-file=snyk-results.sarif
 
       - name: Build production bundle
-        id: build
         run: npm run build
 
       - name: Run Playwright tests (if configured)
-        id: playwright
         if: hashFiles('frontend/playwright.config.ts') != ''
         run: |
           npx playwright install --with-deps chromium
           npx playwright test --reporter=github
 
-  # ═══════════════════════════════════════════════════════════════
-  # CONTAINER: Docker Security Scanning
-  # ═══════════════════════════════════════════════════════════════
   container-security:
     name: Container Security
     runs-on: ubuntu-latest
@@ -208,7 +183,6 @@ jobs:
           fi
 
       - name: Run Trivy vulnerability scanner
-        id: trivy
         uses: aquasecurity/trivy-action@master
         with:
           scan-type: 'fs'
@@ -219,7 +193,6 @@ jobs:
           exit-code: '0'
 
       - name: Run Hadolint (Dockerfile linting)
-        id: hadolint
         run: |
           for df in Dockerfile*; do
             if [ -f "$df" ]; then
@@ -229,10 +202,8 @@ jobs:
           done
 
       - name: Run Dockle (container best practices)
-        id: dockle
         if: always()
         run: |
-          # Only run if images were built
           if docker images --format '{{.Repository}}' | grep -q 'crack-'; then
             for img in $(docker images --format '{{.Repository}}:{{.Tag}}' | grep 'crack-'); do
               echo "Scanning $img"
@@ -250,9 +221,6 @@ jobs:
           sarif_file: trivy-results.sarif
           category: container
 
-  # ═══════════════════════════════════════════════════════════════
-  # CRACK ENGINE: Self-Assessment (Dogfood)
-  # ═══════════════════════════════════════════════════════════════
   crack-self-assessment:
     name: CRACK Self-Assessment (Dogfood)
     runs-on: ubuntu-latest
@@ -271,14 +239,14 @@ jobs:
           cache: 'pip'
           cache-dependency-path: backend/pyproject.toml
 
+      - name: Create reports directory
+        run: mkdir -p quality-gate/reports
+
       - name: Install CRACK backend
         run: |
           cd backend
           pip install --upgrade pip uv
           uv pip install -e .[dev,security,test]
-
-      - name: Create reports directory
-        run: mkdir -p quality-gate/reports
 
       - name: Start CRACK backend for self-assessment
         run: |
@@ -290,7 +258,7 @@ jobs:
               echo "Backend is ready"
               exit 0
             fi
-            echo "Waiting for backend... ($i/10)"
+            echo "Waiting for backend... (${i}/10)"
             sleep 2
           done
           echo "Backend failed to start"
@@ -298,14 +266,11 @@ jobs:
           exit 1
 
       - name: Run CRACK assessment on self
-        id: crack-scan
         run: |
           cd backend
-          # Assess the local repository via AppGuard
           PYTHONPATH=../src python3 -m appguard.bughunter.cli hunt .. \
             --format json --output ../quality-gate/reports/crack-self-assessment.json 2>&1 || true
 
-          # Also run API assessment against running backend
           PYTHONPATH=../src python3 << 'PYEOF' > ../quality-gate/reports/crack-api-assessment.json 2>&1 || true
           import asyncio
           import sys
@@ -330,8 +295,8 @@ jobs:
       - name: Generate consolidated report
         id: consolidate
         run: |
-          python3 << 'EOF'
-          import json, glob, os
+          python3 << 'PYEOF'
+          import json, os
           from datetime import datetime
           from pathlib import Path
 
@@ -343,7 +308,7 @@ jobs:
                   try:
                       with open(f) as fp:
                           data = json.load(fp)
-                          if 'results' in data:  # SARIF
+                          if 'results' in data:
                               for run in data.get('runs', []):
                                   for result in run.get('results', []):
                                       all_findings.append({
@@ -353,7 +318,7 @@ jobs:
                                           'message': result.get('message', {}).get('text', ''),
                                           'locations': result.get('locations', [])
                                       })
-                          elif isinstance(data, list):  # JSON array of findings
+                          elif isinstance(data, list):
                               for item in data:
                                   all_findings.append({'source': f.name, **item})
                           elif isinstance(data, dict) and 'findings' in data:
@@ -362,13 +327,14 @@ jobs:
                   except Exception as e:
                       print(f"Warning: Could not parse {f}: {e}")
 
-          # Severity mapping
           severity_order = {'critical': 0, 'high': 1, 'medium': 2, 'low': 3, 'info': 4}
           threshold = os.getenv('CRACK_SEVERITY_THRESHOLD', 'high')
           threshold_level = severity_order.get(threshold, 1)
 
-          filtered = [f for f in all_findings
-                      if severity_order.get(f.get('severity', f.get('level', 'info')).lower(), 4) <= threshold_level]
+          def get_sev(f):
+              return severity_order.get(f.get('severity', f.get('level', 'info')).lower(), 4)
+
+          filtered = [f for f in all_findings if get_sev(f) <= threshold_level]
 
           report = {
               'generated_at': datetime.utcnow().isoformat() + 'Z',
@@ -381,9 +347,8 @@ jobs:
               'blocking_findings': len(filtered),
               'findings': all_findings,
               'summary_by_severity': {
-                  sev: len([f for f in all_findings
-                           if f.get('severity', f.get('level', 'info')).lower() == sev])
-                  for sev in severity_order
+                  sev: len([f for f in all_findings if get_sev(f) == lvl])
+                  for sev, lvl in severity_order.items()
               },
               'summary_by_source': {}
           }
@@ -396,7 +361,6 @@ jobs:
           with open(out_path, 'w') as fp:
               json.dump(report, fp, indent=2)
 
-          # Also generate markdown summary
           md_path = reports_dir / 'consolidated-report.md'
           with open(md_path, 'w') as fp:
               fp.write(f"# CRACK Quality Gate Report\n\n")
@@ -407,7 +371,7 @@ jobs:
               fp.write(f"**Threshold:** {report['threshold'].upper()}\n\n")
               fp.write(f"## Summary\n\n")
               fp.write(f"- **Total Findings:** {report['total_findings']}\n")
-              fp.write(f"- **Blocking Findings (≥{threshold}):** {report['blocking_findings']}\n\n")
+              fp.write(f"- **Blocking Findings (>{threshold}):** {report['blocking_findings']}\n\n")
               fp.write(f"### By Severity\n\n")
               for sev, count in report['summary_by_severity'].items():
                   if count > 0:
@@ -417,17 +381,18 @@ jobs:
                   fp.write(f"- **{src}:** {count}\n")
 
               if filtered:
-                  fp.write(f"\n## Blocking Findings (≥{threshold.upper()})\n\n")
+                  fp.write(f"\n## Blocking Findings (>{threshold.upper()})\n\n")
                   for f in filtered:
-                      fp.write(f"- **[{f.get('severity', f.get('level', 'info')).upper()}]** ")
-                      fp.write(f"{f.get('rule', f.get('message', 'Unknown'))} ")
-                      fp.write(f"(`{f.get('source', 'unknown')}`)\n")
+                      sev = f.get('severity', f.get('level', 'info')).upper()
+                      rule = f.get('rule', f.get('message', 'Unknown'))[:100]
+                      src = f.get('source', 'unknown')
+                      fp.write(f"- **[{sev}]** {rule} (`{src}`)\n")
 
           print(f"Report written to {out_path}")
           print(f"Blocking findings: {len(filtered)}")
           if len(filtered) > 0:
               exit(1)
-          EOF
+          PYEOF
 
       - name: Upload consolidated report
         uses: actions/upload-artifact@v4
@@ -449,9 +414,7 @@ jobs:
         with:
           script: |
             const fs = require('fs');
-            const report = JSON.parse(fs.readFileSync('quality-gate/reports/consolidated-report.json', 'utf8'));
             const md = fs.readFileSync('quality-gate/reports/consolidated-report.md', 'utf8');
-
             await github.rest.issues.createComment({
               owner: context.repo.owner,
               repo: context.repo.repo,
@@ -465,9 +428,6 @@ jobs:
           echo "::error::Quality gate failed: blocking findings detected"
           exit 1
 
-  # ═══════════════════════════════════════════════════════════════
-  # RELEASE: Build & Publish Reusable Action
-  # ═══════════════════════════════════════════════════════════════
   build-reusable-action:
     name: Build Reusable Action
     runs-on: ubuntu-latest
@@ -479,7 +439,6 @@ jobs:
 
       - name: Validate action.yml
         run: |
-          # Check action.yml syntax
           python3 -c "
           import yaml
           with open('.github/actions/crack-quality-gate/action.yml') as f:
@@ -502,9 +461,6 @@ jobs:
             .github/actions/crack-quality-gate/dist/*
           generate_release_notes: true
 
-  # ═══════════════════════════════════════════════════════════════
-  # NOTIFY: Final Status
-  # ═══════════════════════════════════════════════════════════════
   notify:
     name: Notify Status
     runs-on: ubuntu-latest
@@ -516,23 +472,33 @@ jobs:
         id: status
         run: |
           FAILED=0
-          for job in backend-quality frontend-quality container-security crack-self-assessment; do
-            result="${{ needs.$job.result }}"
-            if [ "$result" != "success" ] && [ "$result" != "skipped" ]; then
-              echo "Job $job failed: $result"
-              FAILED=1
-            fi
-          done
+
+          if [ "${{ needs.backend-quality.result }}" != "success" ] && [ "${{ needs.backend-quality.result }}" != "skipped" ]; then
+            echo "Job backend-quality failed: ${{ needs.backend-quality.result }}"
+            FAILED=1
+          fi
+
+          if [ "${{ needs.frontend-quality.result }}" != "success" ] && [ "${{ needs.frontend-quality.result }}" != "skipped" ]; then
+            echo "Job frontend-quality failed: ${{ needs.frontend-quality.result }}"
+            FAILED=1
+          fi
+
+          if [ "${{ needs.container-security.result }}" != "success" ] && [ "${{ needs.container-security.result }}" != "skipped" ]; then
+            echo "Job container-security failed: ${{ needs.container-security.result }}"
+            FAILED=1
+          fi
+
+          if [ "${{ needs.crack-self-assessment.result }}" != "success" ] && [ "${{ needs.crack-self-assessment.result }}" != "skipped" ]; then
+            echo "Job crack-self-assessment failed: ${{ needs.crack-self-assessment.result }}"
+            FAILED=1
+          fi
+
           echo "failed=$FAILED" >> $GITHUB_OUTPUT
 
       - name: Send notification (Slack/Discord/Email)
         if: steps.status.outputs.failed == '1'
         run: |
           echo "Quality gate failed - notify team"
-          # Add your notification logic here
-          # curl -X POST -H 'Content-type: application/json' \
-          #   --data '{"text":"CRACK Quality Gate failed for ${{ github.repository }}@${{ github.sha }}"} \
-          #   ${{ secrets.SLACK_WEBHOOK_URL }}
 
       - name: Print summary
         run: |
@@ -541,7 +507,7 @@ jobs:
           echo "Frontend: ${{ needs.frontend-quality.result }}"
           echo "Container: ${{ needs.container-security.result }}"
           echo "Self-Assessment: ${{ needs.crack-self-assessment.result }}"
-          if [ "${{ steps.status.outputs.failed }}" == "1" ]; then
+          if [ "${{ steps.status.outputs.failed }}" = "1" ]; then
             echo "Overall: FAILED"
           else
             echo "Overall: PASSED"
