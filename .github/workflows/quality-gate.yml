@@ -43,9 +43,17 @@ jobs:
       run:
         working-directory: backend
     steps:
-      - name: Fix Git protocol
-        run: git config --global protocol.version=2
       - name: Checkout repository
+        uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+          set-safe-directory: true
+      - name: Fix Git protocol
+        run: git config --global protocol.version 2
+      - name: Ensure full history
+        run: |
+          git config --global protocol.version 2
+          git fetch --unshallow --tags || true
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
@@ -124,16 +132,16 @@ jobs:
       run:
         working-directory: frontend
     steps:
-      - name: Fix Git protocol
-        run: git config --global protocol.version=2
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
           fetch-depth: 0
           set-safe-directory: true
+      - name: Fix Git protocol
+        run: git config --global protocol.version 2
       - name: Ensure full history
         run: |
-          git config --global protocol.version=2
+          git config --global protocol.version 2
           git fetch --unshallow --tags || true
 
       - name: Set up Node.js
@@ -186,7 +194,7 @@ jobs:
     timeout-minutes: 20
     steps:
       - name: Fix Git protocol
-        run: git config --global protocol.version=2
+        run: git config --global protocol.version 2
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
@@ -251,7 +259,7 @@ jobs:
     needs: [backend-quality, frontend-quality]
     steps:
       - name: Fix Git protocol
-        run: git config --global protocol.version=2
+        run: git config --global protocol.version 2
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
@@ -465,7 +473,7 @@ jobs:
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     steps:
       - name: Fix Git protocol
-        run: git config --global protocol.version=2
+        run: git config --global protocol.version 2
       - name: Checkout repository
         uses: actions/checkout@v4
         with:
