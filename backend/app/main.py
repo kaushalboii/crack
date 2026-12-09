@@ -9,13 +9,18 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.database import init_db
-from app.routers import assessments, assets, auth, bughunter, dashboard, findings, projects, reports
+from app.routers import assessments, assets, auth, bughunter, dashboard, findings, projects, reports, scheduled_assessments, discovery, scan_policies
+from app.scheduler import start_scheduler, stop_scheduler
 
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
     init_db()
+    # Start background scheduler
+    start_scheduler(app)
     yield
+    # Stop scheduler on shutdown
+    stop_scheduler()
 
 
 def create_app() -> FastAPI:
@@ -23,7 +28,7 @@ def create_app() -> FastAPI:
     app = FastAPI(
         title=settings.app_name,
         version="0.1.0",
-        description="Private, scope-enforced application security assessment platform.",
+        description="Private, scope-enforced application security assessment platform with scheduled scanning and asset discovery.",
         lifespan=lifespan,
     )
 
@@ -47,6 +52,9 @@ def create_app() -> FastAPI:
     app.include_router(reports.router, prefix=settings.api_prefix)
     app.include_router(dashboard.router, prefix=settings.api_prefix)
     app.include_router(bughunter.router, prefix=settings.api_prefix)
+    app.include_router(scan_policies.router, prefix=settings.api_prefix)
+    app.include_router(scheduled_assessments.router, prefix=settings.api_prefix)
+    app.include_router(discovery.router, prefix=settings.api_prefix)
 
     return app
 

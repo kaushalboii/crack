@@ -1,0 +1,21 @@
+name: API Security Assessment
+description: Focused on API-specific vulnerabilities (BOLA, BFLA, auth, rate limiting)
+phases:
+- recon
+- surface
+- classify
+- triage
+tools:
+- kiterunner
+- httpx
+- nuclei
+scope_rules:
+  max_requests: 10000
+  timeout_seconds: 30
+  rate_limit_rps: 20
+  auth_required: true
+nuclei_templates:
+- vulnerabilities/api/
+- misconfiguration/api/
+- exposures/api/
+- tokens/

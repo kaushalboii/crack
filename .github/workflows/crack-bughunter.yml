@@ -1,0 +1,90 @@
+name: CRACK BugHunter Automated Assessment
+
+on:
+  workflow_dispatch:
+    inputs:
+      target:
+        description: "Target URL or repository"
+        required: true
+      template:
+        description: "Assessment template"
+        required: true
+        default: "web_app_basic"
+        type: choice
+        options:
+          - web_app_basic
+          - api_security
+          - mobile_app
+          - cloud_infra
+      scope_file:
+        description: "Path to scope.json (optional)"
+        required: false
+
+permissions:
+  contents: read
+  security-events: write  # For SARIF upload
+
+env:
+  GIT_DEFAULT_HASH: sha256
+
+jobs:
+  assess:
+    name: Security Assessment
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install CRACK BugHunter
+        run: |
+          pip install -e .
+          pip install playwright
+          playwright install chromium
+
+      - name: Install security tools
+        run: |
+          # Install Go tools
+          wget -q https://go.dev/dl/go1.22.0.linux-amd64.tar.gz -O /tmp/go.tar.gz
+          sudo tar -C /usr/local -xzf /tmp/go.tar.gz
+          export PATH="/usr/local/go/bin:$PATH"
+          go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
+          go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest
+          go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
+          go install -v github.com/ffuf/ffuf/v2@latest
+          go install -v github.com/assetnote/kiterunner/dist/kiterunner@latest
+          go install -v github.com/hahwul/dalfox/v2@latest
+          echo "/root/go/bin" >> $GITHUB_PATH
+
+      - name: Run assessment
+        id: assess
+        run: |
+          python3 scripts/run_engagement.py "${{ github.event.inputs.target }}" \
+            --template "${{ github.event.inputs.template }}" \
+            --output ./engagement_output
+
+      - name: Upload SARIF results
+        if: always() && hashFiles('engagement_output/*.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: ./engagement_output/*.sarif
+
+      - name: Create GitHub Security Advisory (if critical findings)
+        if: always()
+        run: |
+          # Parse results and create advisory for critical findings
+          echo "Check engagement_output/ for results"
+
+      - name: Upload artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: crack-bughunter-results
+          path: engagement_output/
+          retention-days: 30

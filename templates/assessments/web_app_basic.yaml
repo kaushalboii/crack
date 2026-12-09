@@ -1,0 +1,33 @@
+name: Basic Web Application Assessment
+description: Standard OWASP Top 10 coverage for authorized web targets
+phases:
+- recon
+- surface
+- classify
+- triage
+tools:
+- nuclei
+- httpx
+- ffuf
+- dalfox
+scope_rules:
+  max_requests: 5000
+  timeout_seconds: 30
+  rate_limit_rps: 10
+  excluded_paths:
+  - /admin
+  - /wp-admin
+  - /.git
+  - /.env
+  allowed_methods:
+  - GET
+  - POST
+  - HEAD
+  - OPTIONS
+nuclei_templates:
+- cves/
+- vulnerabilities/
+- misconfiguration/
+- exposures/
+- technologies/
+- takeovers/

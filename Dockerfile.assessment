@@ -1,0 +1,47 @@
+# CRACK BugHunter Assessment Container
+# Isolated environment for safe, authorized security testing
+
+FROM python:3.11-slim
+
+# Install system dependencies
+RUN apt-get update && apt-get install -y --no-install-recommends \
+    nmap \
+    curl \
+    wget \
+    git \
+    ca-certificates \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install Go (for nuclei, subfinder, httpx, etc.)
+RUN wget -q https://go.dev/dl/go1.22.0.linux-amd64.tar.gz -O /tmp/go.tar.gz \
+    && tar -C /usr/local -xzf /tmp/go.tar.gz \
+    && rm /tmp/go.tar.gz
+ENV PATH="/usr/local/go/bin:${PATH}"
+
+# Install security tools
+RUN go install -v github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest \
+    && go install -v github.com/projectdiscovery/httpx/cmd/httpx@latest \
+    && go install -v github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest \
+    && go install -v github.com/ffuf/ffuf/v2@latest \
+    && go install -v github.com/assetnote/kiterunner/dist/kiterunner@latest \
+    && go install -v github.com/hahwul/dalfox/v2@latest
+
+# Install sqlmap
+RUN pip install --no-cache-dir sqlmap
+
+# Install Playwright
+RUN pip install --no-cache-dir playwright \
+    && playwright install chromium \
+    && playwright install-deps chromium
+
+# Create non-root user for safety
+RUN useradd -m -s /bin/bash assessor
+USER assessor
+WORKDIR /home/assessor
+
+# Copy CRACK BugHunter CLI
+COPY --chown=assessor:assessor src/appguard /home/assessor/appguard
+ENV PYTHONPATH=/home/assessor
+
+ENTRYPOINT ["python3", "-m", "appguard.bughunter.cli"]
+CMD ["--help"]

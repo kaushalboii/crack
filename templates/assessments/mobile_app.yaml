@@ -1,0 +1,13 @@
+name: Mobile Application Assessment (Android/iOS)
+description: Static and dynamic analysis for mobile apps
+phases:
+- recon
+- surface
+- classify
+tools:
+- mobsf
+- apktool
+- jadx
+- frida
+scope_rules:
+  local_analysis_only: true

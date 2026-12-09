@@ -211,3 +211,216 @@ class AuditLogOut(BaseModel):
     created_at: datetime
 
     model_config = {"from_attributes": True}
+
+
+# --- Scan Policies ---
+class ScanPolicyBase(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    description: str = ""
+    assessment_type: Literal["website", "api", "repository"] = "website"
+    engine_config: Dict[str, Any] = Field(default_factory=dict)
+    scope_overrides: Dict[str, Any] = Field(default_factory=dict)
+    max_requests: int = Field(default=30, ge=1, le=500)
+    timeout_seconds: float = Field(default=10.0, ge=1.0, le=60.0)
+    rate_limit_per_second: float = Field(default=5.0, ge=0.5, le=50.0)
+    min_severity: Literal["critical", "high", "medium", "low", "info"] = "info"
+    fail_on_severity: Optional[Literal["critical", "high", "medium", "low", "info"]] = None
+    notify_on_completion: bool = False
+    notify_on_findings: bool = True
+    notification_channels: List[str] = Field(default_factory=list)
+    is_default: bool = False
+
+
+class ScanPolicyCreate(ScanPolicyBase):
+    project_id: str
+
+
+class ScanPolicyUpdate(ScanPolicyBase):
+    pass
+
+
+class ScanPolicyOut(ScanPolicyBase):
+    id: str
+    project_id: str
+    created_by_id: str
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# --- Scheduled Assessments ---
+class ScheduledAssessmentBase(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    description: str = ""
+    cron_expression: str = Field(min_length=1, max_length=100)
+    timezone: str = Field(default="UTC", max_length=64)
+    asset_id: Optional[str] = None
+    scan_policy_id: Optional[str] = None
+    assessment_type: Literal["website", "api", "repository"] = "website"
+    engine_config: Dict[str, Any] = Field(default_factory=dict)
+    scope_overrides: Dict[str, Any] = Field(default_factory=dict)
+    openapi_spec: Optional[Dict[str, Any]] = None
+    enabled: bool = True
+    max_concurrent_runs: int = Field(default=1, ge=1, le=10)
+    timeout_minutes: int = Field(default=60, ge=5, le=480)
+    retry_on_failure: bool = False
+    max_retries: int = Field(default=3, ge=0, le=10)
+    retry_delay_minutes: int = Field(default=15, ge=1, le=1440)
+    notify_on_success: bool = False
+    notify_on_failure: bool = True
+    notification_channels: List[str] = Field(default_factory=list)
+
+
+class ScheduledAssessmentCreate(ScheduledAssessmentBase):
+    project_id: str
+
+
+class ScheduledAssessmentUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    description: Optional[str] = None
+    cron_expression: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    timezone: Optional[str] = Field(default=None, max_length=64)
+    asset_id: Optional[str] = None
+    scan_policy_id: Optional[str] = None
+    assessment_type: Optional[Literal["website", "api", "repository"]] = None
+    engine_config: Optional[Dict[str, Any]] = None
+    scope_overrides: Optional[Dict[str, Any]] = None
+    openapi_spec: Optional[Dict[str, Any]] = None
+    enabled: Optional[bool] = None
+    max_concurrent_runs: Optional[int] = Field(default=None, ge=1, le=10)
+    timeout_minutes: Optional[int] = Field(default=None, ge=5, le=480)
+    retry_on_failure: Optional[bool] = None
+    max_retries: Optional[int] = Field(default=None, ge=0, le=10)
+    retry_delay_minutes: Optional[int] = Field(default=None, ge=1, le=1440)
+    notify_on_success: Optional[bool] = None
+    notify_on_failure: Optional[bool] = None
+    notification_channels: Optional[List[str]] = None
+
+
+class ScheduledAssessmentOut(ScheduledAssessmentBase):
+    id: str
+    project_id: str
+    created_by_id: str
+    last_run_at: Optional[datetime]
+    last_run_status: Optional[str]
+    last_run_assessment_id: Optional[str]
+    next_run_at: Optional[datetime]
+    run_count: int
+    failure_count: int
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ScheduledAssessmentRunOut(BaseModel):
+    id: str
+    scheduled_assessment_id: str
+    assessment_id: Optional[str]
+    status: str
+    trigger_type: str
+    started_at: Optional[datetime]
+    completed_at: Optional[datetime]
+    duration_seconds: Optional[float]
+    error_message: Optional[str]
+    retry_count: int
+    findings_summary: Dict[str, Any]
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+# --- Asset Discovery ---
+class DiscoveredAssetOut(BaseModel):
+    id: str
+    project_id: str
+    created_by_id: str
+    discovery_source: str
+    discovery_job_id: Optional[str]
+    name: str
+    asset_type: str
+    target: str
+    metadata: Dict[str, Any]
+    confidence: float
+    verified: bool
+    verification_notes: str
+    status: str
+    imported_asset_id: Optional[str]
+    discovered_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class DiscoveredAssetImport(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    asset_type: Optional[Literal["website", "api", "repository", "mobile", "infra"]] = None
+    target: Optional[str] = Field(default=None, min_length=1, max_length=512)
+    environment: str = "staging"
+    authorization_confirmed: bool = False
+    authorization_note: str = ""
+    scope: Optional[AssetScopeIn] = None
+
+
+class DiscoveryJobBase(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    description: str = ""
+    discovery_sources: List[str] = Field(default_factory=list)
+    source_config: Dict[str, Any] = Field(default_factory=dict)
+    cron_expression: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    timezone: str = Field(default="UTC", max_length=64)
+    enabled: bool = True
+    max_assets_per_run: int = Field(default=1000, ge=1, le=10000)
+    timeout_minutes: int = Field(default=30, ge=5, le=480)
+    min_confidence: float = Field(default=0.3, ge=0.0, le=1.0)
+    asset_types_filter: List[str] = Field(default_factory=list)
+
+
+class DiscoveryJobCreate(DiscoveryJobBase):
+    project_id: str
+
+
+class DiscoveryJobUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    description: Optional[str] = None
+    discovery_sources: Optional[List[str]] = None
+    source_config: Optional[Dict[str, Any]] = None
+    cron_expression: Optional[str] = Field(default=None, min_length=1, max_length=100)
+    timezone: Optional[str] = Field(default=None, max_length=64)
+    enabled: Optional[bool] = None
+    max_assets_per_run: Optional[int] = Field(default=None, ge=1, le=10000)
+    timeout_minutes: Optional[int] = Field(default=None, ge=5, le=480)
+    min_confidence: Optional[float] = Field(default=None, ge=0.0, le=1.0)
+    asset_types_filter: Optional[List[str]] = None
+
+
+class DiscoveryJobOut(DiscoveryJobBase):
+    id: str
+    project_id: str
+    created_by_id: str
+    status: str
+    last_run_at: Optional[datetime]
+    last_run_status: Optional[str]
+    last_run_duration_seconds: Optional[float]
+    assets_discovered_last_run: int
+    next_run_at: Optional[datetime]
+    run_count: int
+    failure_count: int
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class DiscoveryJobRunRequest(BaseModel):
+    force: bool = False
+
+
+class DiscoveryStatsOut(BaseModel):
+    total_discovered: int
+    by_source: Dict[str, int]
+    by_type: Dict[str, int]
+    by_status: Dict[str, int]
+    pending_import: int
+    high_confidence: int

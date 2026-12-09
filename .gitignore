@@ -33,3 +33,5 @@ frontend/dist/
 Thumbs.db
 .vscode/
 .idea/
+.claude/
+*.tsbuildinfo

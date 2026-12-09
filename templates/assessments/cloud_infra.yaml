@@ -1,0 +1,14 @@
+name: Cloud Infrastructure Assessment
+description: AWS/Azure/GCP configuration and identity posture review
+phases:
+- recon
+- classify
+- triage
+tools:
+- prowler
+- scoutsuite
+- cloudsplaining
+- iam-policy-simulator
+scope_rules:
+  read_only: true
+  requires_cloud_credentials: true
