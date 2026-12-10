@@ -29,7 +29,6 @@ permissions:
   checks: write
 
 env:
-  GIT_DEFAULT_HASH: sha256
   CRACK_SEVERITY_THRESHOLD: ${{ github.event.inputs.severity_threshold || 'high' }}
   CRACK_SCAN_MODE: ${{ github.event.inputs.scan_mode || 'full' }}
   PYTHON_VERSION: '3.11'
@@ -46,6 +45,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
         with:
           fetch-depth: 0
           set-safe-directory: true
@@ -101,6 +102,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
         with:
           fetch-depth: 0
           set-safe-directory: true
@@ -148,6 +151,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
 
       - name: Build Docker images
         run: |
@@ -205,6 +210,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
         with:
           fetch-depth: 0
           set-safe-directory: true
@@ -249,11 +256,13 @@ jobs:
 
           PYTHONPATH=backend:src python3 << 'PYEOF' > quality-gate/reports/crack-api-assessment.json
           import json
-          from app.engines.web_assessor import assess_website
+          from app.engines.scope_guard import RequestBudget
+          from app.engines.web_assessor import run_website_assessment
           from app.models import Asset, AssetScope
 
           try:
               asset = Asset(
+                  id='self-assessment-asset',
                   project_id='self-assessment',
                   name='crack-backend',
                   asset_type='website',
@@ -263,9 +272,15 @@ jobs:
               scope = AssetScope(
                   asset_id=asset.id,
                   allowed_domains=['127.0.0.1'],
+                  allowed_paths=['/'],
+                  excluded_paths=[],
                   max_requests=25,
+                  timeout_seconds=10.0,
+                  rate_limit_per_second=10.0,
+                  allow_redirects_within_scope=True,
               )
-              result = assess_website(asset, scope)
+              budget = RequestBudget(max_requests=25, rate_limit_per_second=10.0)
+              result = run_website_assessment(asset, scope, budget)
               findings = [
                   {
                       'title': f.title,
@@ -432,6 +447,8 @@ jobs:
     steps:
       - name: Checkout repository
         uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
 
       - name: Set up Python
         uses: actions/setup-python@v5
