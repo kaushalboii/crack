@@ -21,16 +21,26 @@ Add to your repo at `.github/workflows/crack-quality-gate.yml`:
 ```yaml
 name: CRACK Quality Gate
 on: [push, pull_request, schedule, workflow_dispatch]
+
+permissions:
+  contents: read
+  security-events: write
+  pull-requests: write
+  checks: write
+
 jobs:
   quality-gate:
-    uses: kaushalboii/crack/.github/actions/crack-quality-gate@main
-    with:
-      project_path: '.'
-      severity_threshold: 'high'
-      scan_mode: 'full'
-      enable_crack_assessment: true
-    secrets:
-      SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: kaushalboii/crack/.github/actions/crack-quality-gate@main
+        with:
+          project_path: '.'
+          severity_threshold: 'high'
+          scan_mode: 'full'
+          enable_crack_assessment: 'true'
+        env:
+          SNYK_TOKEN: ${{ secrets.SNYK_TOKEN }}
 ```
 
 ### Option 2: Local CLI
