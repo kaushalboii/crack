@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import asyncio
+import threading
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
 
@@ -18,6 +20,12 @@ from app.engines.scope_guard import (
 )
 from app.engines.web_assessor import DraftFinding, run_website_assessment
 from app.models import Assessment, Asset, Evidence, Finding
+from app.notifications import (
+    notify_assessment_completed,
+    notify_assessment_failed,
+    notify_critical_finding,
+    notify_scan_started,
+)
 from app.security import record_audit_log
 
 SEVERITY_PENALTY = {
@@ -68,6 +76,9 @@ def _persist_findings(
             reproducible_observation=d.reproducible_observation,
             potential_impact=d.potential_impact,
             remediation_instructions=d.remediation_instructions,
+            owasp_asvs=getattr(d, "owasp_asvs", []),
+            nist_800_53=getattr(d, "nist_800_53", []),
+            pci_dss=getattr(d, "pci_dss", []),
         )
         db.add(finding)
         db.flush()
@@ -80,6 +91,24 @@ def _persist_findings(
                     data=ev.data,
                 )
             )
+
+
+def _send_notification_async(coro) -> None:
+    """Run async notification without interrupting assessment execution."""
+    try:
+        try:
+            asyncio.get_running_loop()
+        except RuntimeError:
+            asyncio.run(coro)
+            return
+        t = threading.Thread(target=lambda: asyncio.run(coro), daemon=True)
+        t.start()
+        t.join(timeout=5)
+    except Exception:
+        try:
+            coro.close()
+        except Exception:
+            pass
 
 
 def execute_assessment(
@@ -110,6 +139,8 @@ def execute_assessment(
         assessment.started_at = datetime.now(timezone.utc)
         assessment.progress_pct = 10
         db.commit()
+
+        _send_notification_async(notify_scan_started(db, assessment))
 
         validate_asset_authorization(asset)
 
@@ -156,6 +187,16 @@ def execute_assessment(
         assessment.progress_pct = 80
         _persist_findings(db, assessment, asset, draft_findings)
 
+        for draft in draft_findings:
+            if draft.severity in ("critical", "high"):
+                finding = db.query(Finding).filter(
+                    Finding.assessment_id == assessment.id,
+                    Finding.title == draft.title,
+                    Finding.severity == draft.severity,
+                ).first()
+                if finding:
+                    _send_notification_async(notify_critical_finding(db, finding))
+
         score, risk_level = _compute_score_and_risk(draft_findings)
         asset.security_score = score
         asset.risk_level = risk_level
@@ -184,6 +225,14 @@ def execute_assessment(
         )
         db.commit()
 
+        _send_notification_async(
+            notify_assessment_completed(
+                db,
+                assessment,
+                db.query(Finding).filter(Finding.assessment_id == assessment.id).all(),
+            )
+        )
+
     except AssessmentCancelledError as exc:
         db.rollback()
         assessment = db.get(Assessment, assessment_id)
@@ -208,5 +257,6 @@ def execute_assessment(
                 {"error": str(exc)},
             )
             db.commit()
+            _send_notification_async(notify_assessment_failed(db, assessment, str(exc)))
     finally:
         db.close()

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import base64
 from typing import List
 
 from fastapi import APIRouter, Depends, HTTPException, Response, status
@@ -93,9 +94,19 @@ def download_report(
         "html": "text/html; charset=utf-8",
         "json": "application/json; charset=utf-8",
         "csv": "text/csv; charset=utf-8",
+        "pdf": "application/pdf",
     }
+
+    content = report.content
+    # PDF content is stored as base64, decode it for download
+    if report.format == "pdf":
+        try:
+            content = base64.b64decode(report.content)
+        except Exception:
+            pass  # If not valid base64, return as-is
+
     return Response(
-        content=report.content,
+        content=content,
         media_type=media_types.get(report.format, "text/plain"),
         headers={"Content-Disposition": f'attachment; filename="crack-report-{report.id}.{report.format}"'},
     )

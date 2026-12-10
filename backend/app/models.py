@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import hashlib
+import secrets
 import uuid
 from datetime import datetime, timezone
 from typing import Any, Dict, List, Optional
@@ -16,6 +18,7 @@ from sqlalchemy import (
     Integer,
     String,
     Text,
+    UniqueConstraint,
 )
 from sqlalchemy.orm import Mapped, mapped_column, relationship
 
@@ -30,6 +33,128 @@ def _utcnow() -> datetime:
     return datetime.now(timezone.utc)
 
 
+def _generate_api_key() -> str:
+    """Generate a secure API key."""
+    return f"ck_{secrets.token_urlsafe(32)}"
+
+
+def _generate_api_key_hash(api_key: str) -> str:
+    """Hash an API key for storage."""
+    return hashlib.sha256(api_key.encode()).hexdigest()
+
+
+class Organization(Base):
+    __tablename__ = "organizations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    name: Mapped[str] = mapped_column(String(255), nullable=False)
+    slug: Mapped[str] = mapped_column(String(100), unique=True, nullable=False, index=True)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    domain: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    settings: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    members: Mapped[List["OrganizationMember"]] = relationship(back_populates="organization", cascade="all, delete-orphan")
+    teams: Mapped[List["Team"]] = relationship(back_populates="organization", cascade="all, delete-orphan")
+    projects: Mapped[List["Project"]] = relationship(back_populates="organization", cascade="all, delete-orphan")
+    api_keys: Mapped[List["ApiKey"]] = relationship(back_populates="organization", cascade="all, delete-orphan")
+    sso_config: Mapped[Optional["SSOConfiguration"]] = relationship(back_populates="organization", uselist=False, cascade="all, delete-orphan")
+
+
+class OrganizationMember(Base):
+    __tablename__ = "organization_members"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "user_id", name="uq_org_member"),
+        Index("ix_org_members_org_user", "organization_id", "user_id"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(32), default="member", nullable=False)
+    permissions: Mapped[List[str]] = mapped_column(JSON, default=list, nullable=False)
+    invited_by: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    joined_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    organization: Mapped["Organization"] = relationship(back_populates="members")
+    user: Mapped["User"] = relationship(back_populates="organization_memberships", foreign_keys=[user_id])
+
+
+class Team(Base):
+    __tablename__ = "teams"
+    __table_args__ = (
+        UniqueConstraint("organization_id", "name", name="uq_org_team_name"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    role: Mapped[str] = mapped_column(String(32), default="member", nullable=False)
+    permissions: Mapped[List[str]] = mapped_column(JSON, default=list, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    organization: Mapped["Organization"] = relationship(back_populates="teams")
+    members: Mapped[List["TeamMember"]] = relationship(back_populates="team", cascade="all, delete-orphan")
+
+
+class TeamMember(Base):
+    __tablename__ = "team_members"
+    __table_args__ = (
+        UniqueConstraint("team_id", "user_id", name="uq_team_member"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    team_id: Mapped[str] = mapped_column(ForeignKey("teams.id", ondelete="CASCADE"), nullable=False, index=True)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    role: Mapped[str] = mapped_column(String(32), default="member", nullable=False)
+    added_by: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    added_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    team: Mapped["Team"] = relationship(back_populates="members")
+    user: Mapped["User"] = relationship(back_populates="team_memberships", foreign_keys=[user_id])
+
+
+class ApiKey(Base):
+    __tablename__ = "api_keys"
+    __table_args__ = (
+        Index("ix_api_keys_prefix", "key_prefix"),
+        Index("ix_api_keys_hash", "key_hash", unique=True),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    key_prefix: Mapped[str] = mapped_column(String(12), nullable=False)
+    key_hash: Mapped[str] = mapped_column(String(64), nullable=False)
+    permissions: Mapped[List[str]] = mapped_column(JSON, default=list, nullable=False)
+    expires_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_used_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_by: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+    organization: Mapped["Organization"] = relationship(back_populates="api_keys")
+
+
+class SSOConfiguration(Base):
+    __tablename__ = "sso_configurations"
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    organization_id: Mapped[str] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), unique=True, nullable=False, index=True)
+    provider: Mapped[str] = mapped_column(String(32), nullable=False)
+    config: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    is_enabled: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    attribute_mapping: Mapped[Dict[str, str]] = mapped_column(JSON, default=dict, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    organization: Mapped["Organization"] = relationship(back_populates="sso_config")
+
+
 class User(Base):
     __tablename__ = "users"
 
@@ -38,25 +163,35 @@ class User(Base):
     full_name: Mapped[str] = mapped_column(String(255), nullable=False)
     password_hash: Mapped[str] = mapped_column(String(255), nullable=False)
     role: Mapped[str] = mapped_column(String(32), default="owner", nullable=False)
+    organization_id: Mapped[Optional[str]] = mapped_column(ForeignKey("organizations.id", ondelete="SET NULL"), nullable=True, index=True)
     is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    is_sso_user: Mapped[bool] = mapped_column(Boolean, default=False, nullable=False)
+    sso_provider: Mapped[Optional[str]] = mapped_column(String(32), nullable=True)
+    sso_subject: Mapped[Optional[str]] = mapped_column(String(255), nullable=True)
+    last_login_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     projects: Mapped[List["Project"]] = relationship(back_populates="owner", cascade="all, delete-orphan")
+    organization_memberships: Mapped[List["OrganizationMember"]] = relationship(back_populates="user", foreign_keys=[OrganizationMember.user_id])
+    team_memberships: Mapped[List["TeamMember"]] = relationship(back_populates="user", foreign_keys=[TeamMember.user_id])
 
 
 class Project(Base):
     __tablename__ = "projects"
 
     id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    organization_id: Mapped[Optional[str]] = mapped_column(ForeignKey("organizations.id", ondelete="CASCADE"), nullable=True, index=True)
     owner_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
     name: Mapped[str] = mapped_column(String(160), nullable=False)
     description: Mapped[str] = mapped_column(Text, default="", nullable=False)
     environment: Mapped[str] = mapped_column(String(64), default="development", nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
+    organization: Mapped[Optional["Organization"]] = relationship(back_populates="projects")
     owner: Mapped["User"] = relationship(back_populates="projects")
     assets: Mapped[List["Asset"]] = relationship(back_populates="project", cascade="all, delete-orphan")
     assessments: Mapped[List["Assessment"]] = relationship(back_populates="project", cascade="all, delete-orphan")
+    credentials: Mapped[List["CredentialReference"]] = relationship(back_populates="project", cascade="all, delete-orphan")
 
 
 class Asset(Base):
@@ -146,6 +281,10 @@ class Finding(Base):
     reproducible_observation: Mapped[str] = mapped_column(Text, nullable=False)
     potential_impact: Mapped[str] = mapped_column(Text, nullable=False)
     remediation_instructions: Mapped[str] = mapped_column(Text, nullable=False)
+    # Compliance framework mappings
+    owasp_asvs: Mapped[List[str]] = mapped_column(JSON, default=list, nullable=False)
+    nist_800_53: Mapped[List[str]] = mapped_column(JSON, default=list, nullable=False)
+    pci_dss: Mapped[List[str]] = mapped_column(JSON, default=list, nullable=False)
     created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
 
     assessment: Mapped["Assessment"] = relationship(back_populates="findings")
@@ -423,3 +562,70 @@ class DiscoveryJob(Base):
     project: Mapped["Project"] = relationship()
     created_by: Mapped["User"] = relationship()
     discovered_assets: Mapped[List["DiscoveredAsset"]] = relationship(backref="discovery_job", cascade="all, delete-orphan")
+
+
+class NotificationConfig(Base):
+    """User-defined notification configuration."""
+    __tablename__ = "notification_configs"
+    __table_args__ = (
+        Index("ix_notification_configs_user_channel", "user_id", "channel"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[str] = mapped_column(ForeignKey("users.id", ondelete="CASCADE"), nullable=False, index=True)
+    channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    config: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    enabled: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    events: Mapped[List[str]] = mapped_column(JSON, default=list, nullable=False)
+    min_severity: Mapped[str] = mapped_column(String(24), default="info", nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+
+    user: Mapped["User"] = relationship(backref="notification_configs")
+
+
+class NotificationLog(Base):
+    """Log of sent notifications for audit and debugging."""
+    __tablename__ = "notification_logs"
+    __table_args__ = (
+        Index("ix_notification_logs_user_created", "user_id", "created_at"),
+        Index("ix_notification_logs_event_status", "event", "status"),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    user_id: Mapped[Optional[str]] = mapped_column(ForeignKey("users.id", ondelete="SET NULL"), nullable=True, index=True)
+    config_id: Mapped[Optional[str]] = mapped_column(ForeignKey("notification_configs.id", ondelete="SET NULL"), nullable=True, index=True)
+    channel: Mapped[str] = mapped_column(String(32), nullable=False)
+    event: Mapped[str] = mapped_column(String(64), nullable=False, index=True)
+    severity: Mapped[str] = mapped_column(String(24), nullable=False)
+    status: Mapped[str] = mapped_column(String(24), nullable=False)
+    payload: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    response: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    error_message: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+
+
+class CredentialReference(Base):
+    """Reference to a secret stored in external secret management system."""
+    __tablename__ = "credential_references"
+    __table_args__ = (
+        Index("ix_credential_references_project_name", "project_id", "name", unique=True),
+    )
+
+    id: Mapped[str] = mapped_column(String(36), primary_key=True, default=_uuid)
+    project_id: Mapped[str] = mapped_column(ForeignKey("projects.id", ondelete="CASCADE"), nullable=False, index=True)
+    name: Mapped[str] = mapped_column(String(160), nullable=False)
+    description: Mapped[str] = mapped_column(Text, default="", nullable=False)
+    secret_provider: Mapped[str] = mapped_column(String(48), nullable=False)
+    secret_name: Mapped[str] = mapped_column(String(256), nullable=False)
+    secret_version: Mapped[Optional[str]] = mapped_column(String(64), nullable=True)
+    secret_type: Mapped[str] = mapped_column(String(48), default="generic", nullable=False)
+    tags: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    is_active: Mapped[bool] = mapped_column(Boolean, default=True, nullable=False)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, nullable=False)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), default=_utcnow, onupdate=_utcnow, nullable=False)
+    last_resolved_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    last_resolve_error: Mapped[Optional[str]] = mapped_column(Text, nullable=True)
+
+    project: Mapped["Project"] = relationship(back_populates="credentials")

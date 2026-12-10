@@ -24,6 +24,22 @@ RemediationStatus = Literal[
     "Accepted risk",
     "False positive",
 ]
+OrgRole = Literal["owner", "admin", "member", "viewer"]
+TeamRole = Literal["admin", "member"]
+SSOProvider = Literal["oidc", "saml"]
+EngineDiscoverySource = Literal[
+    "dns",
+    "cloud_aws",
+    "cloud_gcp",
+    "cloud_azure",
+    "registry_dockerhub",
+    "registry_ecr",
+    "registry_gcr",
+    "registry_ghcr",
+    "repo_github",
+    "repo_gitlab",
+    "repo_bitbucket",
+]
 
 
 # --- Auth ---
@@ -43,6 +59,10 @@ class UserOut(BaseModel):
     email: str
     full_name: str
     role: str
+    organization_id: Optional[str] = None
+    is_sso_user: bool = False
+    sso_provider: Optional[str] = None
+    last_login_at: Optional[datetime] = None
     created_at: datetime
 
     model_config = {"from_attributes": True}
@@ -54,8 +74,189 @@ class TokenResponse(BaseModel):
     user: UserOut
 
 
+# --- Organizations ---
+class OrganizationCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=255)
+    slug: str = Field(min_length=1, max_length=100, pattern=r"^[a-z0-9-]+$")
+    description: str = ""
+    domain: Optional[str] = Field(default=None, max_length=255)
+    settings: Dict[str, Any] = Field(default_factory=dict)
+
+
+class OrganizationUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=255)
+    description: Optional[str] = None
+    domain: Optional[str] = Field(default=None, max_length=255)
+    settings: Optional[Dict[str, Any]] = None
+    is_active: Optional[bool] = None
+
+
+class OrganizationOut(BaseModel):
+    id: str
+    name: str
+    slug: str
+    description: str
+    domain: Optional[str]
+    settings: Dict[str, Any]
+    is_active: bool
+    created_at: datetime
+    updated_at: datetime
+    member_count: int = 0
+    project_count: int = 0
+
+    model_config = {"from_attributes": True}
+
+
+class OrganizationMemberOut(BaseModel):
+    id: str
+    organization_id: str
+    user_id: str
+    user_email: str
+    user_full_name: str
+    role: OrgRole
+    permissions: List[str]
+    invited_by: Optional[str]
+    joined_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class OrganizationMemberInvite(BaseModel):
+    email: str = Field(min_length=5, max_length=255)
+    role: OrgRole = "member"
+    permissions: List[str] = Field(default_factory=list)
+
+
+class OrganizationMemberUpdate(BaseModel):
+    role: Optional[OrgRole] = None
+    permissions: Optional[List[str]] = None
+
+
+# --- Teams ---
+class TeamCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    description: str = ""
+    role: TeamRole = "member"
+    permissions: List[str] = Field(default_factory=list)
+
+
+class TeamUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    description: Optional[str] = None
+    role: Optional[TeamRole] = None
+    permissions: Optional[List[str]] = None
+
+
+class TeamOut(BaseModel):
+    id: str
+    organization_id: str
+    name: str
+    description: str
+    role: TeamRole
+    permissions: List[str]
+    created_at: datetime
+    updated_at: datetime
+    member_count: int = 0
+
+    model_config = {"from_attributes": True}
+
+
+class TeamMemberOut(BaseModel):
+    id: str
+    team_id: str
+    user_id: str
+    user_email: str
+    user_full_name: str
+    role: TeamRole
+    added_by: Optional[str]
+    added_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class TeamMemberAdd(BaseModel):
+    user_id: str
+    role: TeamRole = "member"
+
+
+class TeamMemberUpdate(BaseModel):
+    role: Optional[TeamRole] = None
+
+
+# --- API Keys ---
+class ApiKeyCreate(BaseModel):
+    name: str = Field(min_length=1, max_length=160)
+    permissions: List[str] = Field(default_factory=list)
+    expires_at: Optional[datetime] = None
+
+
+class ApiKeyOut(BaseModel):
+    id: str
+    organization_id: str
+    name: str
+    key_prefix: str
+    permissions: List[str]
+    expires_at: Optional[datetime]
+    last_used_at: Optional[datetime]
+    is_active: bool
+    created_by: str
+    created_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class ApiKeyCreateResponse(BaseModel):
+    api_key: ApiKeyOut
+    plain_key: str
+
+
+class ApiKeyUpdate(BaseModel):
+    name: Optional[str] = Field(default=None, min_length=1, max_length=160)
+    permissions: Optional[List[str]] = None
+    is_active: Optional[bool] = None
+
+
+# --- SSO ---
+class SSOConfigurationCreate(BaseModel):
+    provider: SSOProvider
+    config: Dict[str, Any] = Field(default_factory=dict)
+    is_enabled: bool = False
+    attribute_mapping: Dict[str, str] = Field(default_factory=dict)
+
+
+class SSOConfigurationUpdate(BaseModel):
+    config: Optional[Dict[str, Any]] = None
+    is_enabled: Optional[bool] = None
+    attribute_mapping: Optional[Dict[str, str]] = None
+
+
+class SSOConfigurationOut(BaseModel):
+    id: str
+    organization_id: str
+    provider: SSOProvider
+    config: Dict[str, Any]
+    is_enabled: bool
+    attribute_mapping: Dict[str, str]
+    created_at: datetime
+    updated_at: datetime
+
+    model_config = {"from_attributes": True}
+
+
+class SSOLoginInitiate(BaseModel):
+    provider: SSOProvider
+    redirect_url: Optional[str] = None
+
+
+class SSOLoginCallback(BaseModel):
+    provider: SSOProvider
+    code: str
+    state: str
+
+
 # --- Projects ---
 class ProjectCreate(BaseModel):
+    organization_id: Optional[str] = None
     name: str = Field(min_length=1, max_length=160)
     description: str = ""
     environment: str = Field(default="development", max_length=64)
@@ -63,6 +264,8 @@ class ProjectCreate(BaseModel):
 
 class ProjectOut(BaseModel):
     id: str
+    organization_id: Optional[str] = None
+    owner_id: str
     name: str
     description: str
     environment: str
@@ -157,6 +360,9 @@ class FindingOut(BaseModel):
     reproducible_observation: str
     potential_impact: str
     remediation_instructions: str
+    owasp_asvs: List[str] = Field(default_factory=list)
+    nist_800_53: List[str] = Field(default_factory=list)
+    pci_dss: List[str] = Field(default_factory=list)
     created_at: datetime
     evidence_items: List[EvidenceOut] = Field(default_factory=list)
 
@@ -188,7 +394,7 @@ class AssessmentOut(BaseModel):
 
 class ReportRequest(BaseModel):
     assessment_id: str
-    format: Literal["html", "json", "csv"] = "html"
+    format: Literal["html", "json", "csv", "pdf"] = "html"
 
 
 class ReportOut(BaseModel):
@@ -424,3 +630,60 @@ class DiscoveryStatsOut(BaseModel):
     by_status: Dict[str, int]
     pending_import: int
     high_confidence: int
+
+
+# --- Synchronous Asset Discovery Engine (/api/assets/discovery/*) ---
+class EngineDiscoverySourceInfo(BaseModel):
+    source: EngineDiscoverySource
+    name: str
+    description: str
+
+
+class EngineDiscoveryConfig(BaseModel):
+    source: EngineDiscoverySource
+    config: Dict[str, Any] = Field(default_factory=dict)
+
+
+class EngineDiscoveryJobCreate(BaseModel):
+    project_id: str
+    name: str = Field(min_length=1, max_length=160)
+    sources: List[EngineDiscoverySource] = Field(default_factory=list)
+    configs: Dict[EngineDiscoverySource, Dict[str, Any]] = Field(default_factory=dict)
+
+
+class EngineDiscoveredAssetOut(BaseModel):
+    name: str
+    asset_type: str
+    target: str
+    source: EngineDiscoverySource
+    environment: str
+    confidence: float
+    metadata: Dict[str, Any] = Field(default_factory=dict)
+    tags: List[str] = Field(default_factory=list)
+    discovered_at: datetime
+
+
+class EngineDiscoveryJobOut(BaseModel):
+    id: str
+    project_id: str
+    name: str
+    sources: List[EngineDiscoverySource]
+    status: str
+    discovered_assets: List[EngineDiscoveredAssetOut] = Field(default_factory=list)
+    errors: List[str] = Field(default_factory=list)
+    created_at: datetime
+    started_at: Optional[datetime] = None
+    completed_at: Optional[datetime] = None
+
+
+class EngineDiscoveryRunRequest(BaseModel):
+    project_id: str
+    sources: List[EngineDiscoverySource]
+    configs: Dict[EngineDiscoverySource, Dict[str, Any]] = Field(default_factory=dict)
+
+
+class EngineDiscoveryRunResponse(BaseModel):
+    discovered_assets: List[EngineDiscoveredAssetOut]
+    total_found: int
+    sources_queried: List[EngineDiscoverySource]
+    errors: List[str] = Field(default_factory=list)

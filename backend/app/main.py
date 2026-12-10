@@ -9,7 +9,24 @@ from fastapi.middleware.cors import CORSMiddleware
 
 from app.config import get_settings
 from app.database import init_db
-from app.routers import assessments, assets, auth, bughunter, dashboard, findings, projects, reports, scheduled_assessments, discovery, scan_policies
+from app.routers import (
+    api_keys,
+    assessments,
+    assets,
+    auth,
+    bughunter,
+    dashboard,
+    discovery,
+    findings,
+    notifications,
+    organizations,
+    projects,
+    reports,
+    scan_policies,
+    scheduled_assessments,
+    sso,
+    teams,
+)
 from app.scheduler import start_scheduler, stop_scheduler
 
 
@@ -55,6 +72,11 @@ def create_app() -> FastAPI:
     app.include_router(scan_policies.router, prefix=settings.api_prefix)
     app.include_router(scheduled_assessments.router, prefix=settings.api_prefix)
     app.include_router(discovery.router, prefix=settings.api_prefix)
+    app.include_router(notifications.router, prefix=settings.api_prefix)
+    app.include_router(organizations.router, prefix=settings.api_prefix)
+    app.include_router(teams.router, prefix=settings.api_prefix)
+    app.include_router(api_keys.router, prefix=settings.api_prefix)
+    app.include_router(sso.router, prefix=settings.api_prefix)
 
     return app
 

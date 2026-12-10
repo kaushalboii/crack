@@ -7,6 +7,7 @@ from pathlib import Path
 from typing import Any, Dict, List
 
 from app.engines.web_assessor import DraftEvidence, DraftFinding
+from app.compliance import enrich_finding_with_compliance
 
 
 def _ensure_appguard_on_path() -> None:
@@ -25,15 +26,18 @@ def run_repository_assessment(repo_target: str) -> tuple[List[DraftFinding], Dic
     findings: List[DraftFinding] = []
 
     for f in report.findings:
+        category = f"Source Code ({f.analyzer})"
+        cwe = f.cwe
+        compliance = enrich_finding_with_compliance(category, cwe)
         findings.append(
             DraftFinding(
                 title=f.title,
-                category=f"Source Code ({f.analyzer})",
+                category=category,
                 severity=f.severity.value,
                 confidence=f.confidence,
                 validation_status="High confidence" if f.confidence == "high" else "Potential",
                 affected_component=f"{f.file_path}:{f.line}",
-                cwe=f.cwe,
+                cwe=cwe,
                 technical_explanation=f.description,
                 reproducible_observation=f"Detected rule {f.rule_id} at {f.file_path}:{f.line} (unit: {f.unit_name}).",
                 potential_impact=f"Exposure classification: {f.metadata.get('exposure', 'internal')}.",
@@ -48,6 +52,7 @@ def run_repository_assessment(repo_target: str) -> tuple[List[DraftFinding], Dic
                             "snippet": f.snippet,
                             "exposure": f.metadata.get("exposure", "internal"),
                             "playbook": f.metadata.get("playbook"),
+                            "compliance": compliance,
                         },
                     )
                 ],

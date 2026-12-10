@@ -12,6 +12,7 @@ from urllib.parse import urljoin, urlparse
 
 import httpx
 
+from app.compliance import enrich_finding_with_compliance
 from app.engines.scope_guard import RequestBudget, ScopeViolationError, validate_url_in_scope
 from app.models import Asset, AssetScope
 
@@ -82,6 +83,10 @@ class DraftFinding:
     potential_impact: str
     remediation_instructions: str
     evidence: List[DraftEvidence] = field(default_factory=list)
+    # Compliance framework mappings
+    owasp_asvs: List[str] = field(default_factory=list)
+    nist_800_53: List[str] = field(default_factory=list)
+    pci_dss: List[str] = field(default_factory=list)
 
 
 @dataclass
@@ -118,73 +123,97 @@ def _inspect_tls(hostname: str, port: int, timeout: float) -> tuple[List[DraftFi
                     days_left = (expires_at - datetime.now(timezone.utc)).days
                     tls_info["days_until_expiry"] = days_left
                     if days_left < 0:
+                        cwe = "CWE-295"
+                        category = "TLS / Transport Security"
+                        compliance = enrich_finding_with_compliance(category, cwe)
                         findings.append(
                             DraftFinding(
                                 title="Expired TLS Certificate",
-                                category="TLS / Transport Security",
+                                category=category,
                                 severity="high",
                                 confidence="high",
                                 validation_status="Confirmed",
                                 affected_component=f"{hostname}:{port}",
-                                cwe="CWE-295",
+                                cwe=cwe,
                                 technical_explanation=f"The TLS certificate expired {abs(days_left)} days ago ({not_after}).",
                                 reproducible_observation=f"TLS handshake to {hostname}:{port} returned notAfter={not_after}.",
                                 potential_impact="Clients see security warnings or reject connections; MITM risk increases.",
                                 remediation_instructions="Renew and deploy a valid TLS certificate immediately (e.g., via ACME/Let's Encrypt).",
                                 evidence=[DraftEvidence("tls_cert", "TLS Certificate Metadata", tls_info)],
+                                owasp_asvs=compliance["owasp_asvs"],
+                                nist_800_53=compliance["nist_800_53"],
+                                pci_dss=compliance["pci_dss"],
                             )
                         )
                     elif days_left <= 14:
+                        cwe = "CWE-298"
+                        category = "TLS / Transport Security"
+                        compliance = enrich_finding_with_compliance(category, cwe)
                         findings.append(
                             DraftFinding(
                                 title="TLS Certificate Expiring Soon",
-                                category="TLS / Transport Security",
+                                category=category,
                                 severity="medium",
                                 confidence="high",
                                 validation_status="Confirmed",
                                 affected_component=f"{hostname}:{port}",
-                                cwe="CWE-298",
+                                cwe=cwe,
                                 technical_explanation=f"The TLS certificate expires in {days_left} days ({not_after}).",
                                 reproducible_observation=f"TLS handshake to {hostname}:{port} returned notAfter={not_after}.",
                                 potential_impact="Service outage or certificate validation errors if renewal is missed.",
                                 remediation_instructions="Automate certificate renewal before expiration.",
                                 evidence=[DraftEvidence("tls_cert", "TLS Certificate Metadata", tls_info)],
+                                owasp_asvs=compliance["owasp_asvs"],
+                                nist_800_53=compliance["nist_800_53"],
+                                pci_dss=compliance["pci_dss"],
                             )
                         )
 
                 if protocol in {"TLSv1", "TLSv1.1", "SSLv3"}:
+                    cwe = "CWE-326"
+                    category = "TLS / Transport Security"
+                    compliance = enrich_finding_with_compliance(category, cwe)
                     findings.append(
                         DraftFinding(
                             title=f"Deprecated TLS Protocol Negotiated ({protocol})",
-                            category="TLS / Transport Security",
+                            category=category,
                             severity="high",
                             confidence="high",
                             validation_status="Confirmed",
                             affected_component=f"{hostname}:{port}",
-                            cwe="CWE-326",
+                            cwe=cwe,
                             technical_explanation=f"Server negotiated legacy protocol {protocol}.",
                             reproducible_observation=f"TLS connection to {hostname}:{port} negotiated {protocol}.",
                             potential_impact="Legacy protocols are vulnerable to known cryptographic downgrade attacks.",
                             remediation_instructions="Disable TLS 1.0/1.1 and enforce TLS 1.2 and TLS 1.3 only.",
                             evidence=[DraftEvidence("tls_cert", "Negotiated TLS Session", tls_info)],
+                            owasp_asvs=compliance["owasp_asvs"],
+                            nist_800_53=compliance["nist_800_53"],
+                            pci_dss=compliance["pci_dss"],
                         )
                     )
     except ssl.SSLCertVerificationError as exc:
         tls_info["error"] = str(exc)
+        cwe = "CWE-295"
+        category = "TLS / Transport Security"
+        compliance = enrich_finding_with_compliance(category, cwe)
         findings.append(
             DraftFinding(
                 title="TLS Certificate Verification Failure",
-                category="TLS / Transport Security",
+                category=category,
                 severity="high",
                 confidence="high",
                 validation_status="Confirmed",
                 affected_component=f"{hostname}:{port}",
-                cwe="CWE-295",
+                cwe=cwe,
                 technical_explanation=f"TLS certificate failed standard trust/hostname validation: {exc}",
                 reproducible_observation=f"ssl.create_default_context() handshake to {hostname}:{port} raised SSLCertVerificationError.",
                 potential_impact="Browsers and API clients cannot verify server authenticity.",
                 remediation_instructions="Install a valid certificate chain signed by a trusted CA matching the hostname.",
                 evidence=[DraftEvidence("tls_cert", "TLS Verification Error", tls_info)],
+                owasp_asvs=compliance["owasp_asvs"],
+                nist_800_53=compliance["nist_800_53"],
+                pci_dss=compliance["pci_dss"],
             )
         )
     except OSError as exc:
@@ -211,20 +240,26 @@ def run_website_assessment(
         tls_findings, tls_info = _inspect_tls(hostname, port, timeout)
         findings.extend(tls_findings)
     elif parsed.scheme == "http":
+        cwe = "CWE-319"
+        category = "TLS / Transport Security"
+        compliance = enrich_finding_with_compliance(category, cwe)
         findings.append(
             DraftFinding(
                 title="Website Target Uses Unencrypted HTTP",
-                category="TLS / Transport Security",
+                category=category,
                 severity="medium" if hostname not in {"localhost", "127.0.0.1"} else "info",
                 confidence="high",
                 validation_status="Confirmed",
                 affected_component=target_url,
-                cwe="CWE-319",
+                cwe=cwe,
                 technical_explanation="The registered target URL uses cleartext HTTP instead of HTTPS.",
                 reproducible_observation=f"Target scheme is 'http' for {target_url}.",
                 potential_impact="Credentials, session cookies, and responses can be intercepted or tampered with on the network.",
                 remediation_instructions="Serve production and staging sites over HTTPS with an HTTP-to-HTTPS redirect.",
                 evidence=[DraftEvidence("http_target", "Target Scheme", {"url": target_url})],
+                owasp_asvs=compliance["owasp_asvs"],
+                nist_800_53=compliance["nist_800_53"],
+                pci_dss=compliance["pci_dss"],
             )
         )
 
@@ -248,15 +283,18 @@ def run_website_assessment(
                     current_url = next_url
                     continue
                 except ScopeViolationError as exc:
+                    cwe = "CWE-601"
+                    category = "Scope & Configuration"
+                    compliance = enrich_finding_with_compliance(category, cwe)
                     findings.append(
                         DraftFinding(
                             title="Redirect Leads Outside Authorized Assessment Scope",
-                            category="Scope & Configuration",
+                            category=category,
                             severity="info",
                             confidence="high",
                             validation_status="Confirmed",
                             affected_component=current_url,
-                            cwe="CWE-601",
+                            cwe=cwe,
                             technical_explanation=str(exc),
                             reproducible_observation=f"GET {current_url} returned {resp.status_code} Location: {next_url}.",
                             potential_impact="Assessment stopped following redirect to enforce strict target boundaries.",
@@ -268,6 +306,9 @@ def run_website_assessment(
                                     {"from": current_url, "status": resp.status_code, "location": next_url},
                                 )
                             ],
+                            owasp_asvs=compliance["owasp_asvs"],
+                            nist_800_53=compliance["nist_800_53"],
+                            pci_dss=compliance["pci_dss"],
                         )
                     )
                     break
@@ -286,6 +327,7 @@ def run_website_assessment(
                 if header_name == "x-frame-options" and "frame-ancestors" in csp_val.lower():
                     continue
                 if header_name not in headers_lower:
+                    compliance = enrich_finding_with_compliance("HTTP Security Headers", cwe)
                     findings.append(
                         DraftFinding(
                             title=title,
@@ -306,12 +348,16 @@ def run_website_assessment(
                                     {"url": str(primary_resp.url), "headers": dict(primary_resp.headers)},
                                 )
                             ],
+                            owasp_asvs=compliance["owasp_asvs"],
+                            nist_800_53=compliance["nist_800_53"],
+                            pci_dss=compliance["pci_dss"],
                         )
                     )
 
             # 3. Information disclosure headers
             for leak_header in ("server", "x-powered-by", "x-aspnet-version"):
                 if leak_header in headers_lower and any(ch.isdigit() for ch in headers_lower[leak_header]):
+                    compliance = enrich_finding_with_compliance("Information Disclosure", "CWE-200")
                     findings.append(
                         DraftFinding(
                             title=f"Technology Version Disclosed via '{leak_header}' Header",
@@ -348,6 +394,7 @@ def run_website_assessment(
                 if "samesite" not in lowered:
                     missing_flags.append("SameSite")
                 if missing_flags:
+                    compliance = enrich_finding_with_compliance("Session & Cookie Security", "CWE-614")
                     findings.append(
                         DraftFinding(
                             title=f"Cookie '{cookie_name}' Missing Security Attributes ({', '.join(missing_flags)})",
@@ -368,6 +415,9 @@ def run_website_assessment(
                                     {"cookie_name": cookie_name, "missing_flags": missing_flags},
                                 )
                             ],
+                            owasp_asvs=compliance["owasp_asvs"],
+                            nist_800_53=compliance["nist_800_53"],
+                            pci_dss=compliance["pci_dss"],
                         )
                     )
 
@@ -381,6 +431,7 @@ def run_website_assessment(
                 acao = cors_resp.headers.get("access-control-allow-origin", "")
                 acac = cors_resp.headers.get("access-control-allow-credentials", "").lower() == "true"
                 if acao == "https://untrusted-origin.invalid" and acac:
+                    compliance = enrich_finding_with_compliance("CORS Misconfiguration", "CWE-942")
                     findings.append(
                         DraftFinding(
                             title="Permissive CORS Reflects Arbitrary Origin with Credentials",
@@ -401,6 +452,9 @@ def run_website_assessment(
                                     {"acao": acao, "acac": acac},
                                 )
                             ],
+                            owasp_asvs=compliance["owasp_asvs"],
+                            nist_800_53=compliance["nist_800_53"],
+                            pci_dss=compliance["pci_dss"],
                         )
                     )
             except ScopeViolationError:
@@ -422,6 +476,7 @@ def run_website_assessment(
                 probe = client.get(check_url, headers={"User-Agent": "CRACK-SecurityLab/0.1"})
                 summary["checked_urls"].append({"url": check_url, "status_code": probe.status_code})
                 if probe.status_code == 200 and signature.search(probe.text[:1024]):
+                    compliance = enrich_finding_with_compliance("Exposed Files & Configuration", cwe)
                     findings.append(
                         DraftFinding(
                             title=title,
@@ -442,6 +497,9 @@ def run_website_assessment(
                                     {"url": check_url, "status_code": probe.status_code, "preview_redacted": probe.text[:120]},
                                 )
                             ],
+                            owasp_asvs=compliance["owasp_asvs"],
+                            nist_800_53=compliance["nist_800_53"],
+                            pci_dss=compliance["pci_dss"],
                         )
                     )
 
@@ -454,6 +512,7 @@ def run_website_assessment(
                 body_sample = err_resp.text[:4096]
                 for sig in STACK_TRACE_SIGNATURES:
                     if sig.search(body_sample):
+                        compliance = enrich_finding_with_compliance("Information Disclosure", "CWE-209")
                         findings.append(
                             DraftFinding(
                                 title="Unhandled Stack Trace / Internal Error Leakage",
@@ -474,6 +533,9 @@ def run_website_assessment(
                                         {"url": err_url, "status_code": err_resp.status_code, "excerpt": body_sample[:300]},
                                     )
                                 ],
+                                owasp_asvs=compliance["owasp_asvs"],
+                                nist_800_53=compliance["nist_800_53"],
+                                pci_dss=compliance["pci_dss"],
                             )
                         )
                         break

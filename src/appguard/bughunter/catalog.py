@@ -37,6 +37,10 @@ class VulnPattern:
     false_positive_traps: tuple[str, ...]
     remediation: str
     verification_test: str
+    # Compliance framework mappings
+    owasp_asvs: tuple[str, ...] = ()
+    nist_800_53: tuple[str, ...] = ()
+    pci_dss: tuple[str, ...] = ()
 
     def to_dict(self) -> Dict[str, Any]:
         return asdict(self)
@@ -163,6 +167,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Enforce server-side object ownership checks scoped by authenticated user/tenant ID on every read, write, and async job.",
         verification_test="Authenticate as User B and request User A's object ID across GET/PUT/PATCH/DELETE; assert 403 or 404.",
+        owasp_asvs=("V4.1.1", "V4.1.3", "V4.2.1", "V4.5.1"),
+        nist_800_53=("AC-1", "AC-3", "AC-6"),
+        pci_dss=("7.1", "7.2", "7.2.1"),
     ),
     VulnPattern(
         id="bfla-privilege-escalation",
@@ -185,6 +192,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Use explicit allowlisted input DTOs and central RBAC/ABAC policy dependencies on every privileged handler.",
         verification_test="Send role='admin' in signup/profile update payloads and call admin endpoints as a standard user; assert 403 and unchanged role.",
+        owasp_asvs=("V4.1.1", "V4.1.3", "V4.2.1"),
+        nist_800_53=("AC-1", "AC-3", "AC-5", "AC-6"),
+        pci_dss=("7.1", "7.2", "7.2.1"),
     ),
     VulnPattern(
         id="ssrf-cloud-metadata",
@@ -207,6 +217,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Enforce https-only scheme, explicit domain allowlists, DNS resolution IP checks blocking private/link-local ranges, and re-check on redirects.",
         verification_test="Pass http://127.0.0.1 and http://169.254.169.254/latest/meta-data/ to the URL parameter and assert rejection prior to socket connection.",
+        owasp_asvs=("V12.1.1", "V12.2.1"),
+        nist_800_53=("SC-7", "SI-10"),
+        pci_dss=("1.3.1", "1.3.2", "6.3.1"),
     ),
     VulnPattern(
         id="sqli-orm-raw",
@@ -229,6 +242,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Replace interpolated SQL with parameterized bound queries and map dynamic sort/filter keys through strict enum allowlists.",
         verification_test="Pass SQL metacharacters (' OR 1=1--, ; SELECT 1) in query/sort inputs and assert safe literal handling or 400 validation error.",
+        owasp_asvs=("V5.2.1"),
+        nist_800_53=("SI-10", "SI-11", "SA-15"),
+        pci_dss=("6.3.1", "6.5.1", "11.4.1"),
     ),
     VulnPattern(
         id="cmd-injection",
@@ -250,6 +266,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Use shell=False with explicit argument lists, insert `--` before user positional arguments, and validate inputs strictly.",
         verification_test="Pass '; id' and '--help' / '-o' style inputs and assert literal handling or validation rejection.",
+        owasp_asvs=("V5.3.1"),
+        nist_800_53=("SI-10", "SI-11", "SA-15"),
+        pci_dss=("6.3.1", "6.5.1", "11.4.1"),
     ),
     VulnPattern(
         id="xss-stored-dom",
@@ -272,6 +291,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Avoid raw HTML sinks; sanitize rich content with DOMPurify, restrict href/src to http/https, and serve user uploads with nosniff + sandboxed domain/attachment disposition.",
         verification_test="Render <img src=x onerror=alert(1)> and javascript:alert(1) in unit/DOM tests and assert inert text or stripped attributes.",
+        owasp_asvs=("V5.4.1"),
+        nist_800_53=("SI-10", "SI-11", "SI-15", "SA-15"),
+        pci_dss=("6.3.1", "6.5.1", "6.5.7", "11.4.1"),
     ),
     VulnPattern(
         id="oauth-oidc-flaws",
@@ -293,6 +315,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Enforce exact redirect_uri allowlists, bind CSRF state/PKCE verifier to session, and require verified IdP emails before account linking.",
         verification_test="Submit mismatched state, unverified email claim, or altered redirect_uri in OAuth callback tests and assert 400/403 rejection.",
+        owasp_asvs=("V2.7.1"),
+        nist_800_53=("IA-2", "IA-8", "IA-12"),
+        pci_dss=("8.3.1", "8.3.2"),
     ),
     VulnPattern(
         id="jwt-session-weakness",
@@ -315,6 +340,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Pin explicit JWT verification algorithms, enforce high-entropy secrets via env/KMS, validate exp/iss/aud, and revoke sessions on password/privilege changes.",
         verification_test="Test alg=none, expired tokens, and tokens signed with wrong key/algorithm and assert 401 rejection.",
+        owasp_asvs=("V2.1.1", "V2.3.1", "V2.4.1"),
+        nist_800_53=("IA-1", "IA-2", "IA-5", "IA-8"),
+        pci_dss=("8.1.1", "8.2.1", "8.2.2", "8.3.1", "8.3.2", "8.4.1"),
     ),
     VulnPattern(
         id="ssti-template",
@@ -334,6 +362,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Never pass user input as template source; use sandboxed Jinja2 SandboxedEnvironment or logicless templates (Mustache) with explicit variable allowlists.",
         verification_test="Submit {{7*7}} in customizable template fields and assert literal rendering or rejection without evaluation to 49.",
+        owasp_asvs=("V5.5.1"),
+        nist_800_53=("SI-10", "SI-11", "SA-15"),
+        pci_dss=("6.3.1", "6.5.1", "11.4.1"),
     ),
     VulnPattern(
         id="xxe-xml-parser",
@@ -353,6 +384,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Use defusedxml or disable DOCTYPE, external general entities, and external parameter entities in parser configuration.",
         verification_test="Parse an XML payload containing <!DOCTYPE ... <!ENTITY ...>> and assert parser rejection without file or network resolution.",
+        owasp_asvs=("V5.6.1"),
+        nist_800_53=("SI-10", "SI-11", "SA-15"),
+        pci_dss=("6.3.1", "6.5.1"),
     ),
     VulnPattern(
         id="deserialization-unsafe",
@@ -372,6 +406,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Replace unsafe deserializers with JSON schemas or yaml.safe_load() and authenticate/sign any serialized state.",
         verification_test="Feed serialized gadget tags (!!python/object) to the loader and assert safe rejection.",
+        owasp_asvs=("V5.7.1"),
+        nist_800_53=("SI-10", "SI-11", "SA-15"),
+        pci_dss=("6.3.1", "6.5.1"),
     ),
     VulnPattern(
         id="path-traversal-zipslip",
@@ -392,6 +429,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Generate internal storage IDs instead of trusting filenames, canonicalize paths with resolve(), and enforce containment inside the base directory.",
         verification_test="Pass ../../etc/passwd and Zip Slip archive entries to file handlers and assert rejection before disk I/O.",
+        owasp_asvs=("V5.9.1"),
+        nist_800_53=("SI-10", "CM-7"),
+        pci_dss=("6.3.1", "6.5.1", "11.4.1"),
     ),
     VulnPattern(
         id="file-upload-polyglot",
@@ -412,6 +452,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Validate magic bytes and allowlisted types, re-encode images, store outside webroot, and serve from an isolated domain with nosniff.",
         verification_test="Upload an HTML/SVG payload masquerading as image/png and assert rejection or safe non-inline serving.",
+        owasp_asvs=("V5.8.1"),
+        nist_800_53=("SI-10", "CM-7"),
+        pci_dss=("6.3.1", "6.5.1", "11.4.1"),
     ),
     VulnPattern(
         id="cors-csrf-misconfig",
@@ -433,6 +476,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Use an exact static CORS origin allowlist, never combine wildcard/reflected origin with credentials=true, and enforce SameSite cookies + anti-CSRF tokens.",
         verification_test="Send Origin: https://evil.example and cross-site POST without CSRF token; assert no ACAO reflection and 403 rejection.",
+        owasp_asvs=("V6.1.1", "V6.2.1"),
+        nist_800_53=("SC-7", "SC-23"),
+        pci_dss=("6.5.1"),
     ),
     VulnPattern(
         id="open-redirect",
@@ -453,6 +499,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Restrict redirect targets to relative paths validated via urlparse (scheme == '' and netloc == '' and path.startswith('/') and not path.startswith('//')) or an explicit host allowlist.",
         verification_test="Test //evil.com, https://evil.com, and /\\evil.com in redirect params and assert safe fallback to '/'.",
+        owasp_asvs=("V6.3.1"),
+        nist_800_53=("SC-7", "SC-10"),
+        pci_dss=("6.3.1"),
     ),
     VulnPattern(
         id="race-condition-toctou",
@@ -472,6 +521,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Perform state transitions atomically inside database transactions with row-level locks (SELECT FOR UPDATE), atomic conditional updates, and idempotency keys.",
         verification_test="Send concurrent redemption/transfer requests in parallel threads and assert single execution and non-negative balance.",
+        owasp_asvs=("V8.3.1"),
+        nist_800_53=("SI-10", "SA-15"),
+        pci_dss=("6.3.1", "6.5.1"),
     ),
     VulnPattern(
         id="business-logic-workflow",
@@ -492,6 +544,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Compute prices and totals server-side from authoritative catalog records, enforce positive numeric bounds, and validate prior workflow state on every step.",
         verification_test="Submit negative quantities, altered prices, or direct final-step calls bypassing step 1 and assert 400/403.",
+        owasp_asvs=("V8.1.1", "V8.2.1"),
+        nist_800_53=("SI-10", "SA-15"),
+        pci_dss=("6.3.1", "6.5.1"),
     ),
     VulnPattern(
         id="graphql-api-abuse",
@@ -512,6 +567,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Enforce query depth and complexity limits, disable introspection in production, cap query batching, and authorize every field/resolver.",
         verification_test="Send deeply nested or aliased queries and unauthorized mutations in tests and assert rejection.",
+        owasp_asvs=("V11.1.1", "V11.3.1"),
+        nist_800_53=("SC-7", "SI-10"),
+        pci_dss=("6.5.1", "11.4.1"),
     ),
     VulnPattern(
         id="webhook-signature-bypass",
@@ -532,6 +590,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Verify HMAC signatures over raw request bodies using constant-time comparison, enforce timestamp freshness windows, and fail closed if webhook secret is unconfigured.",
         verification_test="Submit unsigned, tampered, or stale-timestamp webhook payloads and assert 401/403 rejection.",
+        owasp_asvs=("V11.2.1"),
+        nist_800_53=("SI-10", "SC-23"),
+        pci_dss=("6.3.1", "6.5.1"),
     ),
     VulnPattern(
         id="secrets-config-exposure",
@@ -553,6 +614,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Rotate exposed credentials immediately, load secrets from secret managers, disable debug modes in production, and block sensitive dotfile/diagnostic routes.",
         verification_test="Assert production settings reject default secrets and HTTP probes to /.env or /.git/HEAD return 404.",
+        owasp_asvs=("V7.1.1", "V7.3.1"),
+        nist_800_53=("SC-28", "CM-2", "CM-7"),
+        pci_dss=("2.2.1", "2.2.2", "8.2.1", "12.3.1"),
     ),
     VulnPattern(
         id="weak-crypto-tls",
@@ -574,6 +638,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Use CSPRNG (secrets/crypto.randomBytes), Argon2id/bcrypt/PBKDF2 for passwords, and enforce strict TLS certificate validation.",
         verification_test="Verify token generation uses CSPRNG and outbound HTTP clients fail on invalid/self-signed certs unless explicitly pinned.",
+        owasp_asvs=("V9.1.1", "V9.2.1", "V9.3.1", "V9.4.1", "V9.5.1"),
+        nist_800_53=("SC-1", "SC-8", "SC-12", "SC-13", "SC-23", "SC-28"),
+        pci_dss=("3.4.1", "3.5.1", "3.6.1", "4.1.1", "4.2.1"),
     ),
     VulnPattern(
         id="prototype-pollution-re-dos",
@@ -594,6 +661,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Block __proto__/constructor/prototype keys in recursive object merges (or use Object.create(null)/Map) and bound regex complexity & input length.",
         verification_test="Pass __proto__.polluted=true to merge helpers and verify Object.prototype remains unmodified.",
+        owasp_asvs=("V5.10.1"),
+        nist_800_53=("SI-10", "SA-15"),
+        pci_dss=("6.3.1", "6.5.1"),
     ),
     VulnPattern(
         id="cloud-container-ci",
@@ -615,6 +685,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Run containers as non-root USER, scope IAM permissions to least privilege, and pass GitHub Actions untrusted context values through env: variables.",
         verification_test="Lint Dockerfiles/workflows for non-root USER, absence of docker.sock mounts, and safe env: variable binding.",
+        owasp_asvs=("V14.1.1", "V14.2.1", "V14.3.1"),
+        nist_800_53=("CM-2", "CM-7", "SA-15", "SC-32"),
+        pci_dss=("2.2.1", "2.2.2", "6.3.1", "12.10.1"),
     ),
     VulnPattern(
         id="perimeter-identity-posture",
@@ -636,6 +709,9 @@ VULN_PATTERNS: tuple[VulnPattern, ...] = (
         ),
         remediation="Enforce TLS 1.2+/1.3, require MFA on all external identity/admin portals, and restrict staging/management interfaces behind VPN/Zero-Trust access.",
         verification_test="Verify TLS handshake rejects TLS 1.0/1.1 and external admin/staging routes enforce authenticated MFA.",
+        owasp_asvs=("V2.7.1", "V13.1.1", "V13.2.1"),
+        nist_800_53=("SC-7", "IA-2", "IA-8"),
+        pci_dss=("1.3.1", "1.3.2", "8.3.1"),
     ),
 )
 

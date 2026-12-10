@@ -1,6 +1,7 @@
 """CRACK FastAPI API routers."""
 
 from app.routers import (
+    api_keys,
     assessments,
     assets,
     auth,
@@ -8,13 +9,18 @@ from app.routers import (
     dashboard,
     discovery,
     findings,
+    notifications,
+    organizations,
     projects,
     reports,
-    scheduled_assessments,
     scan_policies,
+    scheduled_assessments,
+    sso,
+    teams,
 )
 
 __all__ = [
+    "api_keys",
     "assessments",
     "assets",
     "auth",
@@ -22,8 +28,12 @@ __all__ = [
     "dashboard",
     "discovery",
     "findings",
+    "notifications",
+    "organizations",
     "projects",
     "reports",
-    "scheduled_assessments",
     "scan_policies",
+    "scheduled_assessments",
+    "sso",
+    "teams",
 ]

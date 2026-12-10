@@ -1,4 +1,4 @@
-"""Password hashing (PBKDF2-HMAC-SHA256), JWT auth, and audit logging helpers."""
+"""Password hashing (PBKDF2-HMAC-SHA256), JWT auth, API key auth, and audit logging helpers."""
 
 from __future__ import annotations
 
@@ -16,7 +16,7 @@ from sqlalchemy.orm import Session
 
 from app.config import get_settings
 from app.database import get_db
-from app.models import AuditLog, User
+from app.models import ApiKey, AuditLog, User
 
 bearer_scheme = HTTPBearer(auto_error=False)
 PBKDF2_ITERATIONS = 210_000
@@ -54,7 +54,7 @@ def _b64url_decode(data: str) -> bytes:
     return base64.urlsafe_b64decode(data + padding)
 
 
-def create_access_token(user_id: str, email: str, role: str) -> str:
+def create_access_token(user_id: str, email: str, role: str, organization_id: Optional[str] = None) -> str:
     """Create a signed HS256 JWT token."""
     settings = get_settings()
     now = int(time.time())
@@ -63,6 +63,7 @@ def create_access_token(user_id: str, email: str, role: str) -> str:
         "sub": user_id,
         "email": email,
         "role": role,
+        "org_id": organization_id,
         "iat": now,
         "exp": now + settings.jwt_exp_minutes * 60,
     }
@@ -101,13 +102,21 @@ def get_current_user(
     credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
     db: Session = Depends(get_db),
 ) -> User:
-    """FastAPI dependency returning the authenticated active user."""
+    """FastAPI dependency returning the authenticated active user (JWT or API key)."""
     if credentials is None or not credentials.credentials:
         raise HTTPException(
             status_code=status.HTTP_401_UNAUTHORIZED,
             detail="Authentication required.",
         )
-    payload = decode_access_token(credentials.credentials)
+
+    token = credentials.credentials
+
+    # Check if it's an API key (starts with ck_)
+    if token.startswith("ck_"):
+        return _authenticate_api_key(token, db)
+
+    # Otherwise treat as JWT
+    payload = decode_access_token(token)
     user_id = payload.get("sub")
     user = db.get(User, user_id)
     if user is None or not user.is_active:
@@ -116,6 +125,56 @@ def get_current_user(
             detail="User account not found or inactive.",
         )
     return user
+
+
+def _authenticate_api_key(api_key: str, db: Session) -> User:
+    """Authenticate using an API key."""
+    key_hash = hashlib.sha256(api_key.encode()).hexdigest()
+    api_key_obj = db.query(ApiKey).filter(
+        ApiKey.key_hash == key_hash,
+        ApiKey.is_active == True,
+    ).first()
+
+    if not api_key_obj:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="Invalid or revoked API key.",
+        )
+
+    # Check expiration
+    from datetime import datetime, timezone
+    if api_key_obj.expires_at and api_key_obj.expires_at < datetime.now(timezone.utc):
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="API key has expired.",
+        )
+
+    # Update last used timestamp
+    api_key_obj.last_used_at = datetime.now(timezone.utc)
+    db.commit()
+
+    # Get the user who created the API key (or a service account)
+    user = db.get(User, api_key_obj.created_by)
+    if not user or not user.is_active:
+        raise HTTPException(
+            status_code=status.HTTP_401_UNAUTHORIZED,
+            detail="API key creator account not found or inactive.",
+        )
+
+    # Attach API key info to user for permission checks
+    user._api_key = api_key_obj  # type: ignore
+    return user
+
+
+def get_current_user_optional(
+    credentials: Optional[HTTPAuthorizationCredentials] = Depends(bearer_scheme),
+    db: Session = Depends(get_db),
+) -> Optional[User]:
+    """FastAPI dependency returning the authenticated user or None."""
+    try:
+        return get_current_user(credentials, db)
+    except HTTPException:
+        return None
 
 
 def record_audit_log(

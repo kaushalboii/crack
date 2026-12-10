@@ -85,6 +85,10 @@ class Finding:
     unit_name: str = "root"
     confidence: str = "medium"
     metadata: Dict[str, Any] = field(default_factory=dict)
+    # Compliance framework mappings
+    owasp_asvs: List[str] = field(default_factory=list)
+    nist_800_53: List[str] = field(default_factory=list)
+    pci_dss: List[str] = field(default_factory=list)
 
     @property
     def fingerprint(self) -> str:

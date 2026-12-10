@@ -1,0 +1,364 @@
+name: Security Scan
+
+on:
+  schedule:
+    - cron: '0 2 * * *'
+  workflow_dispatch:
+    inputs:
+      fail_on:
+        description: 'Fail on severity level'
+        type: choice
+        options:
+          - critical
+          - high
+          - medium
+          - low
+        default: 'high'
+      scan_scope:
+        description: 'Scan scope'
+        type: choice
+        options:
+          - full
+          - changed-files
+        default: 'full'
+
+permissions:
+  contents: read
+  security-events: write
+  actions: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PYTHON_VERSION: "3.11"
+  FAIL_ON_SEVERITY: ${{ github.event.inputs.fail_on || 'high' }}
+
+jobs:
+  # ──────────────────────────────────────────────────────────────
+  # Full Repository Security Scan
+  # ──────────────────────────────────────────────────────────────
+  full-security-scan:
+    name: Full Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    if: github.event.inputs.scan_scope != 'changed-files' || github.event_name != 'workflow_dispatch'
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          fetch-depth: 0
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install AppGuard with all extras
+        run: |
+          pip install --upgrade pip
+          pip install -e .[dev,treesitter,llm]
+
+      - name: Run AppGuard full security scan
+        id: appguard-full-scan
+        run: |
+          PYTHONPATH=src python -m appguard.cli scan . --format sarif > appguard-full-results.sarif
+          echo "sarif-file=appguard-full-results.sarif" >> $GITHUB_OUTPUT
+
+      - name: Run AppGuard scan with JSON for analysis
+        id: appguard-json
+        run: |
+          PYTHONPATH=src python -m appguard.cli scan . --format json > appguard-full-report.json
+          echo "report-file=appguard-full-report.json" >> $GITHUB_OUTPUT
+
+      - name: Upload SARIF to GitHub Security tab
+        uses: github/codeql-action/upload-sarif@v4
+        if: always() && hashFiles('appguard-full-results.sarif') != ''
+        continue-on-error: true
+        with:
+          sarif_file: ${{ steps.appguard-full-scan.outputs.sarif-file }}
+          category: appguard-scheduled
+          wait-for-processing: true
+
+      - name: Analyze findings and fail if needed
+        id: analyze-findings
+        run: |
+          python3 << 'EOF'
+          import json
+          import sys
+
+          with open('appguard-full-report.json') as f:
+              report = json.load(f)
+
+          severity_rank = {'critical': 4, 'high': 3, 'medium': 2, 'low': 1, 'info': 0}
+          fail_on_rank = severity_rank.get('${{ env.FAIL_ON_SEVERITY }}', 3)
+
+          counts = {k: 0 for k in severity_rank}
+          for finding in report.get('findings', []):
+              sev = finding.get('severity', 'info')
+              counts[sev] = counts.get(sev, 0) + 1
+
+          print(f"Findings: {counts}")
+
+          max_found_rank = max((severity_rank.get(f.get('severity', 'info'), 0)
+                               for f in report.get('findings', [])), default=0)
+
+          if max_found_rank >= fail_on_rank:
+              print(f"::error::Findings at or above ${{ env.FAIL_ON_SEVERITY }} severity detected")
+              sys.exit(1)
+          else:
+              print(f"✅ No findings at or above ${{ env.FAIL_ON_SEVERITY }} severity")
+              sys.exit(0)
+        env:
+          FAIL_ON_SEVERITY: ${{ env.FAIL_ON_SEVERITY }}
+
+      - name: Create issue for critical findings
+        if: failure() && github.event_name == 'schedule'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const report = JSON.parse(fs.readFileSync('appguard-full-report.json', 'utf8'));
+
+            const criticalFindings = report.findings.filter(function(f) {
+              return ['critical', 'high'].includes(f.severity);
+            });
+
+            if (criticalFindings.length === 0) return;
+
+            const body = '## 🚨 Scheduled Security Scan - Critical/High Findings Detected\n\n' +
+              '**Scan Date:** ' + new Date().toISOString() + '\n' +
+              '**Repository:** ${{ github.repository }}\n' +
+              '**Workflow:** ' + github.workflow + '\n\n' +
+              '### Findings Summary\n' +
+              '| Severity | Count |\n' +
+              '|----------|-------|\n' +
+              '| 🔴 Critical | ' + (report.summary.critical || 0) + ' |\n' +
+              '| 🟠 High | ' + (report.summary.high || 0) + ' |\n' +
+              '| 🟡 Medium | ' + (report.summary.medium || 0) + ' |\n' +
+              '| 🟢 Low | ' + (report.summary.low || 0) + ' |\n\n' +
+              '### Top Critical/High Findings\n' +
+              criticalFindings.slice(0, 10).map(function(f) {
+                return '- **' + f.severity.toUpperCase() + '** [' + f.rule_id + '] ' + f.title + ' (' + f.file_path + ':' + f.line + ')';
+              }).join('\n') +
+              (criticalFindings.length > 10 ? '\n\n... and ' + (criticalFindings.length - 10) + ' more findings' : '') +
+              '\n\nView full results in the [Security tab](' + github.server_url + '/' + github.repository + '/security/code-scanning?query=tool%3Aappguard-scheduled).';
+
+            await github.rest.issues.create({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              title: '🚨 Security Scan: ' + criticalFindings.length + ' critical/high findings detected',
+              body: body,
+              labels: ['security', 'automated-scan']
+            });
+
+  # ──────────────────────────────────────────────────────────────
+  # Changed Files Only Security Scan (for PRs)
+  # ──────────────────────────────────────────────────────────────
+  changed-files-scan:
+    name: Changed Files Security Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    if: github.event_name == 'pull_request' || (github.event_name == 'workflow_dispatch' && github.event.inputs.scan_scope == 'changed-files')
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          fetch-depth: 0
+
+      - name: Get changed files
+        id: changed-files
+        run: |
+          if [ "${{ github.event_name }}" == "pull_request" ]; then
+            git diff --name-only origin/${{ github.base_ref }}...HEAD > changed-files.txt
+          else
+            git diff --name-only HEAD~1..HEAD > changed-files.txt
+          fi
+          echo "files<<EOF" >> $GITHUB_OUTPUT
+          cat changed-files.txt >> $GITHUB_OUTPUT
+          echo "EOF" >> $GITHUB_OUTPUT
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install AppGuard
+        run: |
+          pip install --upgrade pip
+          pip install -e .[dev,treesitter,llm]
+
+      - name: Run AppGuard scan on changed files
+        if: steps.changed-files.outputs.files != ''
+        run: |
+          PYTHONPATH=src python -m appguard.cli scan . --format sarif > appguard-changed-results.sarif
+          PYTHONPATH=src python -m appguard.cli scan . --format json > appguard-changed-report.json
+
+      - name: Filter findings to changed files only
+        if: steps.changed-files.outputs.files != ''
+        id: filter-findings
+        run: |
+          python3 << 'EOF'
+          import json
+          import sys
+
+          with open('appguard-changed-report.json') as f:
+              report = json.load(f)
+
+          with open('changed-files.txt') as f:
+              changed_files = set(line.strip() for line in f if line.strip())
+
+          filtered_findings = [
+              f for f in report.get('findings', [])
+              if f.get('file_path', '') in changed_files
+          ]
+
+          report['findings'] = filtered_findings
+          report['total_findings'] = len(filtered_findings)
+
+          summary = {sev: 0 for sev in ['critical', 'high', 'medium', 'low', 'info']}
+          for f in filtered_findings:
+              summary[f.get('severity', 'info')] += 1
+          report['summary'] = summary
+
+          with open('appguard-filtered-report.json', 'w') as f:
+              json.dump(report, f, indent=2)
+
+          with open('appguard-changed-results.sarif') as f:
+              sarif = json.load(f)
+
+          changed_files_set = changed_files
+          filtered_results = [
+              r for r in sarif['runs'][0]['results']
+              if r['locations'][0]['physicalLocation']['artifactLocation']['uri'] in changed_files_set
+          ]
+          sarif['runs'][0]['results'] = filtered_results
+
+          with open('appguard-filtered-results.sarif', 'w') as f:
+              json.dump(sarif, f, indent=2)
+
+          print(f"Filtered findings: {len(filtered_findings)}")
+          print(f"Summary: {summary}")
+
+          if any(f.get('severity') in ['critical', 'high'] for f in filtered_findings):
+              print("::error::Critical/High findings in changed files")
+              sys.exit(1)
+        env:
+          FAIL_ON_SEVERITY: ${{ env.FAIL_ON_SEVERITY }}
+
+      - name: Upload filtered SARIF
+        if: steps.changed-files.outputs.files != '' && always() && hashFiles('appguard-filtered-results.sarif') != ''
+        continue-on-error: true
+        uses: github/codeql-action/upload-sarif@v4
+        with:
+          sarif_file: appguard-filtered-results.sarif
+          category: appguard-pr-changed
+          wait-for-processing: true
+
+      - name: Post PR comment with changed files scan results
+        if: github.event_name == 'pull_request' && steps.changed-files.outputs.files != ''
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const fs = require('fs');
+            const report = JSON.parse(fs.readFileSync('appguard-filtered-report.json', 'utf8'));
+
+            const counts = report.summary || {};
+            const total = report.total_findings || 0;
+
+            const body = '## 🔒 AppGuard Security Scan (Changed Files Only)\n\n' +
+              '| Severity | Count |\n' +
+              '|----------|-------|\n' +
+              '| 🔴 Critical | ' + (counts.critical || 0) + ' |\n' +
+              '| 🟠 High | ' + (counts.high || 0) + ' |\n' +
+              '| 🟡 Medium | ' + (counts.medium || 0) + ' |\n' +
+              '| 🟢 Low/Info | ' + ((counts.low || 0) + (counts.info || 0)) + ' |\n' +
+              '| **Total** | **' + total + '** |\n\n' +
+              (total > 0 ? '⚠️ **Findings detected in changed files** - Review before merging.' : '✅ **No findings in changed files**') +
+              '\n\n*Scan completed at ' + new Date().toISOString() + '*';
+
+            github.rest.issues.createComment({
+              issue_number: context.issue.number,
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              body: body
+            });
+
+  # ──────────────────────────────────────────────────────────────
+  # Dependency Vulnerability Scan (pip-audit / npm audit)
+  # ──────────────────────────────────────────────────────────────
+  dependency-scan:
+    name: Dependency Vulnerability Scan
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: ${{ env.PYTHON_VERSION }}
+
+      - name: Install pip-audit
+        run: pip install pip-audit
+
+      - name: Run pip-audit on backend
+        run: |
+          cd backend
+          pip-audit --desc -r pyproject.toml || true
+
+      - name: Install npm audit dependencies
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: 'npm'
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Install frontend dependencies
+        working-directory: frontend
+        run: npm ci
+
+      - name: Run npm audit
+        working-directory: frontend
+        run: npm audit --audit-level=high || true
+
+      - name: Run pip-audit on appguard
+        run: |
+          pip-audit --desc -r pyproject.toml || true
+
+  # ──────────────────────────────────────────────────────────────
+  # Secret Scanning (truffleHog / gitleaks)
+  # ──────────────────────────────────────────────────────────────
+  secret-scan:
+    name: Secret Scanning
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          fetch-depth: 0
+
+      - name: Run TruffleHog
+        uses: trufflesecurity/trufflehog@main
+        with:
+          path: ./
+          base: ""
+          head: HEAD
+          extra_args: --fail --json
+
+      - name: Run Gitleaks
+        uses: gitleaks/gitleaks-action@v2
+        with:
+          config: ".gitleaks.toml"
+          verbose: true

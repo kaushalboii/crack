@@ -1,0 +1,90 @@
+title = "CRACK Security Lab - Gitleaks Configuration"
+
+[allowlist]
+description = "Allowlisted paths and patterns for CRACK project"
+paths = [
+    "*.md",
+    "*.txt",
+    "*.json",
+    "*.yaml",
+    "*.yml",
+    "*.toml",
+    "*.lock",
+    "*.sum",
+    "frontend/node_modules/**",
+    "backend/.venv/**",
+    ".appguard/**",
+    "tests/**",
+    "docs/**",
+]
+commits = []
+files = [
+    "(?i)test.*\\.py$",
+    "(?i).*_test\\.py$",
+    "(?i)test.*\\.js$",
+    "(?i).*\\.test\\.ts$",
+    "(?i).*\\.spec\\.ts$",
+]
+
+[[rules]]
+id = "crack-jwt-secret"
+description = "CRACK JWT Secret Key"
+regex = '''(?i)(crack[_-]?jwt[_-]?secret\s*[:=]\s*["']?[a-zA-Z0-9+/=]{32,}["']?)'''
+tags = ["secret", "jwt"]
+severity = "critical"
+
+[[rules]]
+id = "crack-db-password"
+description = "CRACK Database Password"
+regex = '''(?i)(crack[_-]?database[_-]?url\s*[:=]\s*["']?postgresql://[^:]+:[^@]+@)'''
+tags = ["secret", "database"]
+severity = "critical"
+
+[[rules]]
+id = "generic-api-key"
+description = "Generic API Key Pattern"
+regex = '''(?i)(api[_-]?key\s*[:=]\s*["']?[a-zA-Z0-9_-]{20,}["']?)'''
+tags = ["secret", "api-key"]
+severity = "high"
+
+[[rules]]
+id = "generic-secret"
+description = "Generic Secret Pattern"
+regex = '''(?i)(secret\s*[:=]\s*["']?[a-zA-Z0-9+/=]{20,}["']?)'''
+tags = ["secret"]
+severity = "high"
+
+[[rules]]
+id = "aws-access-key"
+description = "AWS Access Key ID"
+regex = '''(AKIA[0-9A-Z]{16})'''
+tags = ["secret", "aws"]
+severity = "critical"
+
+[[rules]]
+id = "aws-secret-key"
+description = "AWS Secret Access Key"
+regex = '''(?i)aws[_-]?secret[_-]?access[_-]?key\s*[:=]\s*["']?[a-zA-Z0-9/+=]{40}["']?)'''
+tags = ["secret", "aws"]
+severity = "critical"
+
+[[rules]]
+id = "github-token"
+description = "GitHub Personal Access Token"
+regex = '''(ghp_[a-zA-Z0-9]{36}|github_pat_[a-zA-Z0-9_]{82})'''
+tags = ["secret", "github"]
+severity = "critical"
+
+[[rules]]
+id = "slack-token"
+description = "Slack Token"
+regex = '''(xox[baprs]-[a-zA-Z0-9-]{10,})'''
+tags = ["secret", "slack"]
+severity = "high"
+
+[[rules]]
+id = "private-key"
+description = "Private Key"
+regex = '''-----BEGIN (RSA |EC |DSA |OPENSSH )?PRIVATE KEY-----'''
+tags = ["secret", "private-key"]
+severity = "critical"
