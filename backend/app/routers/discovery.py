@@ -12,6 +12,7 @@ from app.database import get_db
 from app.models import Asset, AssetScope, DiscoveredAsset, DiscoveryJob, Project, User
 from app.schemas import (
     AssetOut,
+    AssetScopeIn,
     DiscoveredAssetImport,
     DiscoveredAssetOut,
     DiscoveryJobCreate,

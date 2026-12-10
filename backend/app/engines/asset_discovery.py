@@ -116,7 +116,8 @@ class DNSDiscoveryProvider(DiscoveryProvider):
 
         assets: List[DiscoveredAsset] = []
         wordlist = config.get("wordlist", "default")
-        subdomains = await self._enumerate_subdomains(domain, wordlist)
+        include_wildcard = bool(config.get("include_wildcard", False))
+        subdomains = await self._enumerate_subdomains(domain, wordlist, include_wildcard=include_wildcard)
 
         for subdomain in subdomains:
             try:
@@ -154,7 +155,12 @@ class DNSDiscoveryProvider(DiscoveryProvider):
 
         return assets
 
-    async def _enumerate_subdomains(self, domain: str, wordlist: str) -> List[str]:
+    async def _enumerate_subdomains(
+        self,
+        domain: str,
+        wordlist: str,
+        include_wildcard: bool = False,
+    ) -> List[str]:
         """Enumerate subdomains using various techniques."""
         subdomains: Set[str] = set()
 
@@ -184,7 +190,7 @@ class DNSDiscoveryProvider(DiscoveryProvider):
             subdomains.add(f"{prefix}.{domain}")
 
         # Add wildcard if configured
-        if config.get("include_wildcard", False):
+        if include_wildcard:
             subdomains.add(f"*.{domain}")
 
         # Use wordlist if provided

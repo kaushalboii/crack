@@ -8,6 +8,9 @@ from datetime import datetime, timezone
 from typing import Optional
 
 from fastapi import FastAPI
+from sqlalchemy.orm import Session
+
+from app.models import DiscoveredAsset, DiscoveryJob
 
 logger = logging.getLogger(__name__)
 
