@@ -1,0 +1,58 @@
+name: Semgrep SAST
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'src/**'
+      - 'backend/app/**'
+      - 'frontend/src/**'
+      - '.github/workflows/semgrep.yml'
+  pull_request:
+    branches: [main]
+  schedule:
+    - cron: '0 3 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  security-events: write
+
+concurrency:
+  group: semgrep-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  semgrep:
+    name: Semgrep Static Analysis
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          fetch-depth: 1
+
+      - name: Run Semgrep SAST (defensive rules)
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/src" -w /src \
+            semgrep/semgrep:latest \
+            semgrep scan \
+            --config p/security-audit \
+            --config p/owasp-top-ten \
+            --exclude vendor \
+            --exclude node_modules \
+            --exclude tests \
+            --sarif \
+            --output semgrep-results.sarif \
+            src backend/app frontend/src
+
+      - name: Upload Semgrep SARIF to GitHub Security
+        uses: github/codeql-action/upload-sarif@v4
+        if: always() && hashFiles('semgrep-results.sarif') != ''
+        continue-on-error: true
+        with:
+          sarif_file: semgrep-results.sarif
+          category: semgrep

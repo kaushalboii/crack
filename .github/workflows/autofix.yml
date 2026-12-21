@@ -1,0 +1,70 @@
+name: Automated Remediation PR
+
+on:
+  schedule:
+    - cron: '0 4 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: autofix-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  autofix:
+    name: Verified Deterministic Autofix PR
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - name: Checkout repository
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Set up Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+
+      - name: Install AppGuard and verification tools
+        run: |
+          python -m pip install --upgrade pip
+          pip install -e .[dev]
+
+      - name: Run verified deterministic security fixes (AppGuard)
+        run: |
+          PYTHONPATH=src python -m appguard.cli fix . --require-tests --format json > /tmp/appguard-fix-report.json
+
+      - name: Run unit tests after fixes
+        run: |
+          PYTHONPATH=src python -m unittest discover -s tests -v
+          PYTHONPATH=src python -m unittest discover -s quality-gate/tests -v
+
+      - name: Open PR if verified fixes were applied
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          if [ -z "$(git status --porcelain -- src backend frontend quality-gate)" ]; then
+            echo "No deterministic fixes needed."
+            exit 0
+          fi
+
+          BRANCH="autofix/verified-$(date -u +%Y%m%d-%H%M%S)"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git checkout -b "${BRANCH}"
+          git add -u src backend frontend quality-gate
+          git commit -m "fix(autofix): apply verified deterministic security fixes"
+          git push origin "${BRANCH}"
+
+          gh pr create \
+            --base main \
+            --head "${BRANCH}" \
+            --title "fix: automated verified security remediation" \
+            --body "This pull request was opened automatically by \`autofix.yml\` after running AppGuard's test-verified deterministic remediator and passing local test checks. Please review and merge after CI completes."
