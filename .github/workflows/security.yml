@@ -361,12 +361,13 @@ jobs:
           fetch-depth: 0
 
       - name: Run TruffleHog
-        uses: trufflesecurity/trufflehog@main
-        with:
-          path: ./
-          base: ""
-          head: HEAD
-          extra_args: --results=verified --json --exclude-paths=.trufflehog-exclude.txt
+        run: |
+          docker run --rm -v "${{ github.workspace }}:/src" -w /src \
+            ghcr.io/trufflesecurity/trufflehog:latest \
+            filesystem --directory=. \
+            --fail --no-update \
+            --results=verified --json \
+            --exclude-paths=.trufflehog-exclude.txt
 
       - name: Run Gitleaks
         uses: gitleaks/gitleaks-action@v3
