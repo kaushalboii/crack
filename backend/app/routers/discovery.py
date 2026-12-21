@@ -398,7 +398,7 @@ def _run_dns_discovery(db: Session, job: DiscoveryJob, source: str) -> int:
                             name=fqdn,
                             asset_type="website",
                             target=f"https://{fqdn}",
-                            metadata={
+                            discovery_metadata={
                                 "subdomain": subdomain,
                                 "domain": domain,
                                 "records": records,

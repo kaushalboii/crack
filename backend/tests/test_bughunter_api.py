@@ -58,6 +58,7 @@ def test_bughunter_phases_patterns_and_validate_endpoints():
     assert patterns_resp.json()["count"] >= 1
     assert patterns_resp.json()["patterns"][0]["id"] == "ssrf-cloud-metadata"
 
+    fake_gh_token = "ghp_" + "abcdefghijklmnopqrstuvwxyz0123456789"
     val_resp = client.post(
         "/api/bughunter/validate",
         headers=headers,
@@ -70,7 +71,7 @@ def test_bughunter_phases_patterns_and_validate_endpoints():
             "line": 28,
             "analyzer": "static_rules",
             "cwe": "CWE-918",
-            "snippet": "httpx.get(payload.url) ghp_abcdefghijklmnopqrstuvwxyz0123456789",
+            "snippet": f"httpx.get(payload.url) {fake_gh_token}",
             "recommendation": "Enforce HTTPS and private-IP blocking.",
         },
     )

@@ -1,0 +1,50 @@
+name: Sync github/spec-kit
+
+on:
+  schedule:
+    # Check upstream every 6 hours and mirror exact changes automatically
+    - cron: '0 */6 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+concurrency:
+  group: sync-spec-kit-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  sync:
+    name: Mirror github/spec-kit
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - name: Checkout crack repository
+        uses: actions/checkout@v4
+        env:
+          GIT_DEFAULT_HASH: sha256
+        with:
+          ref: main
+          fetch-depth: 1
+
+      - name: Sync upstream github/spec-kit exact mirror
+        id: sync
+        run: |
+          chmod +x scripts/sync_spec_kit.sh
+          bash scripts/sync_spec_kit.sh
+          if [ -n "$(git status --porcelain -- vendor/spec-kit .spec-kit-sync.json)" ]; then
+            echo "changed=true" >> "$GITHUB_OUTPUT"
+            SHORT_SHA="$(python3 -c 'import json; print(json.load(open(".spec-kit-sync.json"))["commit_short"])')"
+            echo "short_sha=${SHORT_SHA}" >> "$GITHUB_OUTPUT"
+          else
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+          fi
+
+      - name: Commit and push updated mirror
+        if: steps.sync.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A vendor/spec-kit .spec-kit-sync.json
+          git commit -m "chore(spec-kit): sync upstream github/spec-kit@${{ steps.sync.outputs.short_sha }}"
+          git push origin main

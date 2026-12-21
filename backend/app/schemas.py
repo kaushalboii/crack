@@ -547,7 +547,7 @@ class DiscoveredAssetOut(BaseModel):
     name: str
     asset_type: str
     target: str
-    metadata: Dict[str, Any]
+    metadata: Dict[str, Any] = Field(validation_alias="discovery_metadata")
     confidence: float
     verified: bool
     verification_notes: str

@@ -12,7 +12,7 @@ from enum import Enum
 from typing import Any, Dict, List, Optional
 
 import httpx
-from pydantic import BaseModel, Field, HttpUrl, validator
+from pydantic import BaseModel, Field, HttpUrl, field_validator
 
 from app.config import get_settings
 from app.models import Assessment, Finding, NotificationConfig, NotificationLog
@@ -51,7 +51,8 @@ class SlackConfig(BaseModel):
     username: str = "CRACK Security Lab"
     icon_emoji: str = ":shield:"
 
-    @validator("webhook_url")
+    @field_validator("webhook_url")
+    @classmethod
     def validate_webhook(cls, v):
         if not str(v).startswith("https://hooks.slack.com/"):
             raise ValueError("Invalid Slack webhook URL")
@@ -84,7 +85,8 @@ class PagerDutyConfig(BaseModel):
     group: Optional[str] = None
     class_: Optional[str] = None
 
-    @validator("severity")
+    @field_validator("severity")
+    @classmethod
     def validate_severity(cls, v):
         allowed = {"critical", "error", "warning", "info"}
         if v not in allowed:
@@ -550,12 +552,15 @@ async def notify_assessment_completed(
     if not user:
         return
 
-    # Get user's notification configs for this event
-    configs = db_session.query(NotificationConfig).filter(
-        NotificationConfig.user_id == user.id,
-        NotificationConfig.enabled == True,
-        NotificationConfig.events.contains([NotificationEvent.ASSESSMENT_COMPLETED.value]),
-    ).all()
+    # Get user's notification configs for this event (portable across SQLite & PostgreSQL)
+    configs = [
+        c
+        for c in db_session.query(NotificationConfig).filter(
+            NotificationConfig.user_id == user.id,
+            NotificationConfig.enabled == True,  # noqa: E712
+        ).all()
+        if NotificationEvent.ASSESSMENT_COMPLETED.value in (c.events or [])
+    ]
 
     critical_findings = [f for f in findings if f.severity == "critical"]
     high_findings = [f for f in findings if f.severity == "high"]
@@ -677,11 +682,14 @@ async def notify_critical_finding(
     else:
         return  # Only notify on critical/high
 
-    configs = db_session.query(NotificationConfig).filter(
-        NotificationConfig.user_id == user.id,
-        NotificationConfig.enabled == True,
-        NotificationConfig.events.contains([event.value]),
-    ).all()
+    configs = [
+        c
+        for c in db_session.query(NotificationConfig).filter(
+            NotificationConfig.user_id == user.id,
+            NotificationConfig.enabled == True,  # noqa: E712
+        ).all()
+        if event.value in (c.events or [])
+    ]
 
     payload = NotificationPayload(
         event=event,
@@ -732,11 +740,14 @@ async def notify_scan_started(
     if not user:
         return
 
-    configs = db_session.query(NotificationConfig).filter(
-        NotificationConfig.user_id == user.id,
-        NotificationConfig.enabled == True,
-        NotificationConfig.events.contains([NotificationEvent.SCAN_STARTED.value]),
-    ).all()
+    configs = [
+        c
+        for c in db_session.query(NotificationConfig).filter(
+            NotificationConfig.user_id == user.id,
+            NotificationConfig.enabled == True,  # noqa: E712
+        ).all()
+        if NotificationEvent.SCAN_STARTED.value in (c.events or [])
+    ]
 
     payload = NotificationPayload(
         event=NotificationEvent.SCAN_STARTED,

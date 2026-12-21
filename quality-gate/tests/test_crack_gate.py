@@ -8,10 +8,18 @@ from pathlib import Path
 from unittest.mock import patch, MagicMock
 
 # Add parent to path for imports
+import importlib.machinery
+import importlib.util
 import sys
-sys.path.insert(0, str(Path(__file__).parent.parent))
 
-from crack_gate import CrackGate
+_CRACK_GATE_PATH = Path(__file__).parent.parent / "crack-gate"
+_loader = importlib.machinery.SourceFileLoader("crack_gate", str(_CRACK_GATE_PATH))
+_spec = importlib.util.spec_from_loader("crack_gate", _loader)
+assert _spec is not None
+_mod = importlib.util.module_from_spec(_spec)
+sys.modules["crack_gate"] = _mod
+_loader.exec_module(_mod)
+CrackGate = _mod.CrackGate
 
 
 class TestCrackGate(unittest.TestCase):
@@ -182,12 +190,12 @@ class TestActionYml(unittest.TestCase):
     """Test the reusable action.yml structure."""
 
     def test_action_yml_exists(self):
-        action_path = Path(__file__).parent.parent / ".github" / "actions" / "crack-quality-gate" / "action.yml"
+        action_path = Path(__file__).parent.parent.parent / ".github" / "actions" / "crack-quality-gate" / "action.yml"
         self.assertTrue(action_path.exists(), "action.yml should exist")
 
     def test_action_yml_valid_yaml(self):
         import yaml
-        action_path = Path(__file__).parent.parent / ".github" / "actions" / "crack-quality-gate" / "action.yml"
+        action_path = Path(__file__).parent.parent.parent / ".github" / "actions" / "crack-quality-gate" / "action.yml"
         with open(action_path) as f:
             data = yaml.safe_load(f)
         self.assertEqual(data["name"], "CRACK Quality Gate")
@@ -197,7 +205,7 @@ class TestActionYml(unittest.TestCase):
 
     def test_required_inputs(self):
         import yaml
-        action_path = Path(__file__).parent.parent / ".github" / "actions" / "crack-quality-gate" / "action.yml"
+        action_path = Path(__file__).parent.parent.parent / ".github" / "actions" / "crack-quality-gate" / "action.yml"
         with open(action_path) as f:
             data = yaml.safe_load(f)
         inputs = data["inputs"]
@@ -206,7 +214,7 @@ class TestActionYml(unittest.TestCase):
 
     def test_outputs_defined(self):
         import yaml
-        action_path = Path(__file__).parent.parent / ".github" / "actions" / "crack-quality-gate" / "action.yml"
+        action_path = Path(__file__).parent.parent.parent / ".github" / "actions" / "crack-quality-gate" / "action.yml"
         with open(action_path) as f:
             data = yaml.safe_load(f)
         outputs = data["outputs"]
@@ -231,7 +239,10 @@ class TestSchema(unittest.TestCase):
         self.assertIn("required", schema)
 
     def test_example_config_validates(self):
-        import jsonschema
+        try:
+            import jsonschema
+        except ImportError:
+            self.skipTest("jsonschema not installed")
         schema_path = Path(__file__).parent.parent / "schemas" / "crack-config.schema.json"
         example_path = Path(__file__).parent.parent / "crack-config.example.yml"
 

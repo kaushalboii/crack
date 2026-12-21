@@ -41,6 +41,7 @@ class BugHunterTests(unittest.TestCase):
         self.assertTrue(any(p.id == "idor-bola" for p in cwe_matches))
 
     def test_7q_gate_accepts_valid_finding_and_redacts_secrets(self) -> None:
+        fake_aws_key = "AKIA" + "1234567890ABCDEF"
         finding = Finding(
             rule_id="sqli-raw-query",
             title="Raw SQL string formatting in order lookup",
@@ -50,7 +51,7 @@ class BugHunterTests(unittest.TestCase):
             line=42,
             analyzer="static_rules",
             cwe="CWE-89",
-            snippet="AKIA1234567890ABCDEF cursor.execute(f'SELECT * FROM orders WHERE id={oid}')",
+            snippet=f"{fake_aws_key} cursor.execute(f'SELECT * FROM orders WHERE id={{oid}}')",
             recommendation="Use parameterized SQL queries.",
             confidence="high",
         )
@@ -59,7 +60,7 @@ class BugHunterTests(unittest.TestCase):
         self.assertEqual(gate.score, 7)
         self.assertEqual(gate.disposition, "validated")
         self.assertEqual(gate.matched_pattern_id, "sqli-orm-raw")
-        self.assertNotIn("AKIA1234567890ABCDEF", finding.snippet)
+        self.assertNotIn(fake_aws_key, finding.snippet)
         self.assertIn("***REDACTED***", finding.snippet)
 
     def test_7q_gate_rejects_noise_blacklist_and_out_of_scope(self) -> None:

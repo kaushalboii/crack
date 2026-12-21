@@ -74,7 +74,7 @@ jobs:
 
       - name: Run Detect-Secrets
         run: |
-          detect-secrets scan --all-files > detect-secrets-results.json || true
+          detect-secrets scan --all-files --exclude-files '(^\.git/|node_modules/|^vendor/spec-kit/)' > detect-secrets-results.json || true
 
       - name: Run pytest with coverage
         run: |
@@ -86,10 +86,14 @@ jobs:
           PYTHONPATH=../src python3 -m unittest discover -s ../tests -v
 
       - name: Upload coverage to Codecov
+        if: env.CODECOV_TOKEN != ''
         uses: codecov/codecov-action@v4
+        env:
+          CODECOV_TOKEN: ${{ secrets.CODECOV_TOKEN }}
         with:
-          files: ./coverage.xml
+          files: ./backend/coverage.xml
           flags: backend
+          token: ${{ secrets.CODECOV_TOKEN }}
           fail_ci_if_error: false
 
   frontend-quality:
@@ -331,7 +335,10 @@ jobs:
                           elif isinstance(data, dict):
                               items = data.get('validated_findings') or data.get('findings') or []
                               for item in items:
-                                  all_findings.append({'source': f.name, **item})
+                                  if isinstance(item, dict) and isinstance(item.get('finding'), dict):
+                                      all_findings.append({'source': f.name, **item['finding']})
+                                  else:
+                                      all_findings.append({'source': f.name, **item})
                   except Exception as e:
                       print(f"Warning: Could not parse {f}: {e}")
 

@@ -73,3 +73,14 @@ PYTHONPATH=src python3 -m appguard.bughunter.cli hunt . --format markdown
 ```
 
 See [USAGE.md](./USAGE.md), [docs/architecture.md](./docs/architecture.md), and [docs/cbh-cli.md](./docs/cbh-cli.md) for full details.
+
+## Upstream `github/spec-kit` Mirror (Auto-Synced)
+
+This repository includes an exact mirror of [`github/spec-kit`](https://github.com/github/spec-kit) at [`vendor/spec-kit/`](./vendor/spec-kit/), with upstream commit metadata tracked in [`.spec-kit-sync.json`](./.spec-kit-sync.json).
+
+- **Automatic sync:** [`.github/workflows/sync-spec-kit.yml`](./.github/workflows/sync-spec-kit.yml) runs every 6 hours (and on manual `workflow_dispatch`) to pull the latest upstream `main`, mirror changes exact byte-for-byte with `rsync --delete`, and commit updates directly to `main`.
+- **Why vendored sync instead of a submodule:** `kaushalboii/crack` uses SHA-256 Git object IDs while `github/spec-kit` uses SHA-1; mirroring via `scripts/sync_spec_kit.sh` preserves an exact upstream copy without object-format conflicts.
+- **Manual sync:**
+  ```bash
+  bash scripts/sync_spec_kit.sh
+  ```

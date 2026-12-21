@@ -485,8 +485,8 @@ class DiscoveredAsset(Base):
     asset_type: Mapped[str] = mapped_column(String(48), nullable=False)  # website, api, repository, mobile, infra
     target: Mapped[str] = mapped_column(String(512), nullable=False)  # URL, IP, domain, repo URL
 
-    # Additional metadata from discovery
-    metadata: Mapped[Dict[str, Any]] = mapped_column(JSON, default=dict, nullable=False)
+    # Additional metadata from discovery (column kept as "metadata" to preserve DB schema)
+    discovery_metadata: Mapped[Dict[str, Any]] = mapped_column("metadata", JSON, default=dict, nullable=False)
     # e.g., for DNS: {"subdomain": "api.example.com", "ip": "1.2.3.4", "record_type": "A"}
     # e.g., for cloud: {"provider": "aws", "region": "us-east-1", "service": "ec2", "instance_id": "i-123"}
     # e.g., for git: {"provider": "github", "org": "myorg", "repo": "myrepo", "default_branch": "main"}

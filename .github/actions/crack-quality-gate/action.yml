@@ -239,12 +239,13 @@ runs:
                 elif isinstance(data, dict):
                     if 'validated_findings' in data:
                         for item in data.get('validated_findings', []):
+                            finding = item.get('finding', item) if isinstance(item, dict) else {}
                             findings.append({
                                 'source': 'crack-bughunter',
-                                'rule': item.get('rule_id', ''),
-                                'severity': item.get('severity', 'info'),
-                                'message': item.get('title', ''),
-                                'locations': [f"{item.get('file_path', '')}:{item.get('line', 0)}"],
+                                'rule': finding.get('rule_id', ''),
+                                'severity': finding.get('severity', 'info'),
+                                'message': finding.get('title', ''),
+                                'locations': [f"{finding.get('file_path', '')}:{finding.get('line', 0)}"],
                             })
                     elif 'findings' in data:
                         for item in data.get('findings', []):

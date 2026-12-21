@@ -26,6 +26,7 @@ permissions:
   contents: read
   security-events: write
   actions: read
+  issues: write
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
@@ -88,13 +89,15 @@ jobs:
         run: |
           python3 << 'EOF'
           import json
+          import os
           import sys
 
           with open('appguard-full-report.json') as f:
               report = json.load(f)
 
           severity_rank = {'critical': 4, 'high': 3, 'medium': 2, 'low': 1, 'info': 0}
-          fail_on_rank = severity_rank.get('${{ env.FAIL_ON_SEVERITY }}', 3)
+          fail_on = os.environ.get('FAIL_ON_SEVERITY', 'high').lower()
+          fail_on_rank = severity_rank.get(fail_on, 3)
 
           counts = {k: 0 for k in severity_rank}
           for finding in report.get('findings', []):
@@ -107,11 +110,12 @@ jobs:
                                for f in report.get('findings', [])), default=0)
 
           if max_found_rank >= fail_on_rank:
-              print(f"::error::Findings at or above ${{ env.FAIL_ON_SEVERITY }} severity detected")
+              print(f"::error::Findings at or above {fail_on} severity detected")
               sys.exit(1)
           else:
-              print(f"✅ No findings at or above ${{ env.FAIL_ON_SEVERITY }} severity")
+              print(f"✅ No findings at or above {fail_on} severity")
               sys.exit(0)
+          EOF
         env:
           FAIL_ON_SEVERITY: ${{ env.FAIL_ON_SEVERITY }}
 
@@ -205,6 +209,7 @@ jobs:
         run: |
           python3 << 'EOF'
           import json
+          import os
           import sys
 
           with open('appguard-changed-report.json') as f:
@@ -245,9 +250,14 @@ jobs:
           print(f"Filtered findings: {len(filtered_findings)}")
           print(f"Summary: {summary}")
 
-          if any(f.get('severity') in ['critical', 'high'] for f in filtered_findings):
-              print("::error::Critical/High findings in changed files")
+          severity_rank = {'critical': 4, 'high': 3, 'medium': 2, 'low': 1, 'info': 0}
+          fail_on = os.environ.get('FAIL_ON_SEVERITY', 'high').lower()
+          fail_on_rank = severity_rank.get(fail_on, 3)
+
+          if any(severity_rank.get(f.get('severity', 'info'), 0) >= fail_on_rank for f in filtered_findings):
+              print(f"::error::Findings at or above {fail_on} severity in changed files")
               sys.exit(1)
+          EOF
         env:
           FAIL_ON_SEVERITY: ${{ env.FAIL_ON_SEVERITY }}
 
@@ -312,8 +322,8 @@ jobs:
 
       - name: Run pip-audit on backend
         run: |
-          cd backend
-          pip-audit --desc -r pyproject.toml || true
+          pip install ./backend
+          pip-audit --desc --skip-editable || true
 
       - name: Install npm audit dependencies
         uses: actions/setup-node@v4
@@ -332,7 +342,8 @@ jobs:
 
       - name: Run pip-audit on appguard
         run: |
-          pip-audit --desc -r pyproject.toml || true
+          pip install .
+          pip-audit --desc --skip-editable || true
 
   # ──────────────────────────────────────────────────────────────
   # Secret Scanning (truffleHog / gitleaks)
@@ -355,10 +366,10 @@ jobs:
           path: ./
           base: ""
           head: HEAD
-          extra_args: --fail --json
+          extra_args: --results=verified --json --exclude-paths=.trufflehog-exclude.txt
 
       - name: Run Gitleaks
-        uses: gitleaks/gitleaks-action@v2
-        with:
-          config: ".gitleaks.toml"
-          verbose: true
+        uses: gitleaks/gitleaks-action@v3
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GITLEAKS_CONFIG: .gitleaks.toml

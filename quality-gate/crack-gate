@@ -116,7 +116,7 @@ class CrackGate:
             config_args.extend(["--config", c])
 
         code, _, _ = self._run_cmd(
-            ["semgrep", "scan"] + config_args + ["--json", str(out_file), "--sarif", str(sarif_file), "."],
+            ["semgrep", "scan"] + config_args + ["--json-output", str(out_file), "--sarif-output", str(sarif_file), "."],
             capture=False
         )
         return self._parse_sarif(sarif_file) if sarif_file.exists() else []
@@ -148,8 +148,6 @@ class CrackGate:
         if not (frontend / "package.json").exists():
             return []
         out_file = self.reports_dir / "npm-audit-results.json"
-        self._run_cmd(["npm", "audit", "--json"], cwd=frontend, capture=False)
-        # npm audit outputs to stdout, capture it
         code, stdout, _ = self._run_cmd(["npm", "audit", "--json"], cwd=frontend)
         if stdout:
             out_file.write_text(stdout)
@@ -158,8 +156,6 @@ class CrackGate:
     def _run_trufflehog(self) -> list[dict]:
         print("🔐 Running TruffleHog...")
         out_file = self.reports_dir / "trufflehog-results.json"
-        self._run_cmd(["trufflehog", "filesystem", "--directory", ".", "--json"], capture=False)
-        # trufflehog outputs to stdout
         code, stdout, _ = self._run_cmd(["trufflehog", "filesystem", "--directory", ".", "--json"])
         if stdout:
             out_file.write_text(stdout)
@@ -172,8 +168,7 @@ class CrackGate:
         cmd = ["detect-secrets", "scan", "--all-files"]
         if baseline:
             cmd.extend(["--baseline", baseline])
-        self._run_cmd(cmd + ["--json"], capture=False)
-        code, stdout, _ = self._run_cmd(cmd + ["--json"])
+        code, stdout, _ = self._run_cmd(cmd)
         if stdout:
             out_file.write_text(stdout)
         return self._parse_json(out_file, "detect-secrets") if out_file.exists() else []
@@ -187,14 +182,26 @@ class CrackGate:
     def _run_hadolint(self) -> list[dict]:
         print("🐳 Running Hadolint...")
         findings = []
-        for df in self.project_path.glob("Dockerfile*"):
-            code, stdout, stderr = self._run_cmd(["docker", "run", "--rm", "-i", "hadolint/hadolint"], capture=True)
-            if stdout or stderr:
+        for df in list(self.project_path.glob("Dockerfile*")) + list(self.project_path.glob("*/Dockerfile*")):
+            if not df.is_file():
+                continue
+            try:
+                result = subprocess.run(
+                    ["docker", "run", "--rm", "-i", "hadolint/hadolint"],
+                    input=df.read_text(encoding="utf-8", errors="replace"),
+                    capture_output=True,
+                    text=True,
+                    timeout=120,
+                )
+                output = (result.stdout or result.stderr).strip()
+            except (subprocess.TimeoutExpired, FileNotFoundError):
+                output = ""
+            if output:
                 findings.append({
                     "source": "hadolint",
                     "rule": "hadolint",
                     "severity": "medium",
-                    "message": (stdout or stderr).strip(),
+                    "message": output,
                     "file": str(df.relative_to(self.project_path)),
                     "line": 0
                 })
@@ -202,10 +209,39 @@ class CrackGate:
 
     def _run_crack_assessment(self) -> list[dict]:
         print("🛡️ Running CRACK Assessment...")
-        # Placeholder - would integrate with CRACK engine
         out_file = self.reports_dir / "crack-assessment.json"
-        out_file.write_text(json.dumps({"findings": [], "note": "CRACK engine not installed locally"}))
-        return []
+        code, stdout, stderr = self._run_cmd(
+            [sys.executable, "-m", "appguard.bughunter.cli", "hunt", str(self.project_path), "--format", "json", "--out", str(out_file)]
+        )
+        if not out_file.exists():
+            return []
+        try:
+            data = json.loads(out_file.read_text(encoding="utf-8"))
+        except Exception:
+            return []
+        findings = []
+        for item in data.get("validated_findings", []):
+            finding = item.get("finding", item) if isinstance(item, dict) else {}
+            findings.append({
+                "source": "crack-bughunter",
+                "rule": finding.get("rule_id", ""),
+                "severity": str(finding.get("severity", "info")).lower(),
+                "message": finding.get("title", ""),
+                "file": finding.get("file_path", ""),
+                "line": finding.get("line", 0),
+            })
+        return findings
+
+    def _get_severity(self, finding: dict[str, Any]) -> int:
+        severity_order = {"critical": 0, "high": 1, "medium": 2, "low": 3, "info": 4}
+        if finding.get("severity"):
+            sev = str(finding["severity"]).lower()
+            if sev == "moderate":
+                sev = "medium"
+            return severity_order.get(sev, 4)
+        level = str(finding.get("level", "info")).lower()
+        mapped = {"error": "high", "warning": "medium", "note": "low"}.get(level, level)
+        return severity_order.get(mapped, 4)
 
     def _parse_sarif(self, path: Path) -> list[dict]:
         findings = []
@@ -242,34 +278,64 @@ class CrackGate:
                 data = json.load(f)
             if isinstance(data, list):
                 for item in data:
-                    findings.append({"source": source, **item})
-            elif isinstance(data, dict):
-                if "results" in data:  # Semgrep
-                    for r in data["results"]:
+                    if isinstance(item, dict) and ("issue_severity" in item or "test_id" in item):
                         findings.append({
                             "source": source,
-                            "rule": r.get("check_id", ""),
-                            "severity": r.get("extra", {}).get("severity", "info"),
-                            "message": r.get("extra", {}).get("message", ""),
-                            "file": r.get("path", ""),
-                            "line": r.get("start", {}).get("line", 0)
+                            "rule": item.get("test_id", ""),
+                            "severity": str(item.get("issue_severity") or "info").lower(),
+                            "message": item.get("issue_text", ""),
+                            "file": item.get("filename", ""),
+                            "line": item.get("line_number", 0),
                         })
-                elif "vulnerabilities" in data:  # Safety
+                    else:
+                        findings.append({"source": source, **item})
+            elif isinstance(data, dict):
+                if "results" in data and isinstance(data["results"], list):  # Semgrep / Bandit
+                    for r in data["results"]:
+                        if "issue_severity" in r or "test_id" in r:
+                            findings.append({
+                                "source": source,
+                                "rule": r.get("test_id", ""),
+                                "severity": str(r.get("issue_severity") or "info").lower(),
+                                "message": r.get("issue_text", ""),
+                                "file": r.get("filename", ""),
+                                "line": r.get("line_number", 0),
+                            })
+                        else:
+                            findings.append({
+                                "source": source,
+                                "rule": r.get("check_id", ""),
+                                "severity": str(r.get("extra", {}).get("severity") or "info").lower(),
+                                "message": r.get("extra", {}).get("message", ""),
+                                "file": r.get("path", ""),
+                                "line": r.get("start", {}).get("line", 0)
+                            })
+                elif "vulnerabilities" in data and isinstance(data["vulnerabilities"], list):  # Safety
                     for v in data["vulnerabilities"]:
                         findings.append({
                             "source": source,
                             "rule": v.get("vulnerability_id", ""),
-                            "severity": v.get("severity", "medium").lower(),
+                            "severity": str(v.get("severity") or "medium").lower(),
                             "message": f"{v.get('package_name', '')} {v.get('analyzed_version', '')}: {v.get('advisory', '')}",
                             "file": "requirements.txt",
                             "line": 0
                         })
-                elif "advisories" in data:  # npm audit
+                elif "vulnerabilities" in data and isinstance(data["vulnerabilities"], dict):  # npm audit v7+
+                    for pkg_name, vuln in data["vulnerabilities"].items():
+                        findings.append({
+                            "source": source,
+                            "rule": str(pkg_name),
+                            "severity": str(vuln.get("severity") or "medium").lower(),
+                            "message": f"{pkg_name}: {vuln.get('range', '')}",
+                            "file": "package.json",
+                            "line": 0
+                        })
+                elif "advisories" in data:  # npm audit v6
                     for adv_id, adv in data["advisories"].items():
                         findings.append({
                             "source": source,
                             "rule": adv_id,
-                            "severity": adv.get("severity", "moderate").lower(),
+                            "severity": str(adv.get("severity") or "moderate").lower(),
                             "message": f"{adv.get('module_name', '')}: {adv.get('title', '')}",
                             "file": "package.json",
                             "line": 0
@@ -299,9 +365,7 @@ class CrackGate:
         threshold = self.config["thresholds"]["severity"].lower()
         threshold_level = severity_order.get(threshold, 1)
 
-        def get_severity(f):
-            sev = f.get("severity", f.get("level", "info")).lower()
-            return severity_order.get(sev, 4)
+        get_severity = self._get_severity
 
         filtered = [f for f in findings if get_severity(f) <= threshold_level]
 

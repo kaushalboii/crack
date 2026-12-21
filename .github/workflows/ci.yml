@@ -199,8 +199,10 @@ jobs:
       - name: Check for critical/high findings
         id: check-critical
         run: |
-          PYTHONPATH=src python -m appguard.cli scan . --format json --fail-on critical > scan-report.json 2>&1 || true
+          set +e
+          PYTHONPATH=src python -m appguard.cli scan . --format json --fail-on critical > scan-report.json 2>&1
           EXIT_CODE=$?
+          set -e
           if [ $EXIT_CODE -eq 2 ]; then
             echo "critical-found=true" >> $GITHUB_OUTPUT
             echo "::error::Critical or high severity findings detected - failing security gate"
